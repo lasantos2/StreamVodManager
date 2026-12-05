@@ -40,7 +40,7 @@ export function ClipSelection(props: ClipSelectionProps): ReactNode {
     <section className="card">
       <header className="card-head">
         <div>
-          <h2>1 · Clips of a broadcast</h2>
+          <h2>2 · Clips of a broadcast</h2>
           <p className="muted small">
             Every marker on the chosen broadcast is one clip. Tick the ones to publish; each clip can override the
             default title, caption or tags.
@@ -164,7 +164,7 @@ export function ClipSelection(props: ClipSelectionProps): ReactNode {
                     maxLength={300}
                   />
                   <p className="muted xs">
-                    Unticked fields use the defaults set in step 2{settings.defaultLeadSec + settings.defaultTailSec > 0 ? '' : ''}.
+                    Unticked fields use the defaults from step 3{settings.defaultLeadSec + settings.defaultTailSec > 0 ? '' : ''}.
                   </p>
                 </div>
               ) : null}

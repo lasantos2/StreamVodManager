@@ -2219,3 +2219,20 @@ textarea {
   top: 0;
   z-index: 1;
 }
+
+.platform-toggle-meta {
+  font-size: 11px;
+  color: #cfc0f5;
+  background: rgba(169, 112, 255, 0.12);
+  border: 1px solid rgba(169, 112, 255, 0.28);
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+
+.platform-toggle .muted.xs {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

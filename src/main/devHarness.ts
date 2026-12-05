@@ -149,6 +149,8 @@ export async function attachHarness(win: BrowserWindow, deps: HarnessDeps): Prom
     await waitFor(`document.querySelector('.platform-card')`, 15_000)
 
     if (mock) {
+      await run(`document.querySelector('.publish-page')?.scrollTo({ top: 0 })`)
+      await shot('04a-publish-platforms')
       await waitFor(`document.querySelectorAll('.clip-row-card').length >= 12`, 20_000)
       const clipCount = await run(`document.querySelectorAll('.clip-row-card').length`)
       console.log(`[harness] clip rows from markers: ${clipCount}`)

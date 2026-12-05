@@ -117,7 +117,7 @@ The **Publish** tab publishes a **batch** of clips from one broadcast:
    **Cancel waiting**. A clip counts as published when the platform returned a post id; *Verify* re-queries the
    platform for every id in the batch and marks each one confirmed or missing.
 
-![The publish tab](website/assets/screenshot-publish.png)
+![Where to post — pick the platforms for the batch](website/assets/screenshot-publish.png)
 
 Accounts are connected once in **Settings → Publishing accounts**. Each platform needs its own developer
 app; the app shows copyable redirect URIs and step-by-step instructions inside each card.

@@ -27,8 +27,9 @@ import {
 } from '../publishDrafts'
 import { BatchesView } from './BatchesView'
 import { ClipSelection } from './ClipSelection'
+import { PlatformPicker } from './PlatformPicker'
 import { PublishPosts } from './PublishPosts'
-import { Button, Field, Pill, Progress, Spinner, Toggle } from './ui'
+import { Button, Field, Progress, Spinner } from './ui'
 
 interface PublishViewProps {
   settings: Settings
@@ -115,7 +116,7 @@ export function PublishView(props: PublishViewProps): ReactNode {
 
   const issues = useMemo(() => {
     if (selected.length === 0) return ['Select at least one clip.']
-    if (activePlatforms.length === 0) return ['Enable at least one platform you have connected.']
+    if (activePlatforms.length === 0) return ['Pick at least one platform in step 1 (Where to post).']
     for (const draft of selected) {
       for (const target of targetsFor(draft)) {
         const found = targetIssues(target, true)
@@ -238,6 +239,18 @@ export function PublishView(props: PublishViewProps): ReactNode {
         </div>
       </header>
 
+      <PlatformPicker
+        accounts={accounts}
+        settings={settings}
+        options={options}
+        posts={props.posts}
+        onChange={(platform, enabled) =>
+          setOptions((prev) => ({ ...prev, [platform]: { ...prev[platform], enabled } }))
+        }
+        onOptions={setOptions}
+        onOpenSettings={props.onOpenSettings}
+      />
+
       <ClipSelection
         vods={vods}
         vodId={vodId}
@@ -259,8 +272,8 @@ export function PublishView(props: PublishViewProps): ReactNode {
       <section className="card">
         <header className="card-head">
           <div>
-            <h2>2 · Defaults for every clip</h2>
-            <p className="muted small">Clips use these values unless you ticked “custom” for that field on the clip.</p>
+            <h2>3 · Defaults for every clip</h2>
+            <p className="muted small">Clips use these values unless you ticked “custom” for that field on the clip. Platforms and their options are in step 1.</p>
           </div>
         </header>
         <textarea
@@ -298,106 +311,6 @@ export function PublishView(props: PublishViewProps): ReactNode {
           </Field>
         </div>
 
-        <div className="platform-toggles">
-          {ALL_PLATFORMS.map((platform) => {
-            const isConnected = connected(platform)
-            const on = isConnected && options[platform].enabled
-            return (
-              <button
-                key={platform}
-                type="button"
-                data-platform={platform}
-                className={`platform-toggle ${on ? 'is-on' : ''} ${isConnected ? '' : 'is-disabled'}`}
-                disabled={!isConnected}
-                onClick={() =>
-                  setOptions((prev) => ({ ...prev, [platform]: { ...prev[platform], enabled: !prev[platform].enabled } }))
-                }
-                title={isConnected ? (on ? 'Stop posting to this platform' : 'Post to this platform') : 'Connect the account in Settings first'}
-              >
-                <span className={`platform-badge platform-${platform}`}>{PLATFORM_LABEL[platform]}</span>
-                <span className="platform-toggle-state">{isConnected ? (on ? 'posting' : 'skipped') : 'not connected'}</span>
-              </button>
-            )
-          })}
-        </div>
-
-        <div className="platform-grid">
-          <PlatformCard label="YouTube" platform="youtube" connected={connected('youtube')} onSetup={props.onOpenSettings}>
-            <Field label="Visibility">
-              <select
-                className="input"
-                value={options.youtube.privacy}
-                onChange={(event) => setOptions((prev) => ({ ...prev, youtube: { ...prev.youtube, privacy: event.target.value } }))}
-              >
-                <option value="public">Public</option>
-                <option value="unlisted">Unlisted</option>
-                <option value="private">Private</option>
-              </select>
-            </Field>
-            <Toggle
-              checked={options.youtube.madeForKids}
-              onChange={(value) => setOptions((prev) => ({ ...prev, youtube: { ...prev.youtube, madeForKids: value } }))}
-              label="Made for kids"
-            />
-          </PlatformCard>
-
-          <PlatformCard label="TikTok" platform="tiktok" connected={connected('tiktok')} onSetup={props.onOpenSettings}>
-            <Field label="Who can watch">
-              <select
-                className="input"
-                value={options.tiktok.privacy}
-                onChange={(event) => setOptions((prev) => ({ ...prev, tiktok: { ...prev.tiktok, privacy: event.target.value } }))}
-              >
-                <option value="public">Everyone</option>
-                <option value="friends">Friends only</option>
-                <option value="private">Only me</option>
-              </select>
-            </Field>
-            <Field label="Cover frame (seconds)">
-              <input
-                className="input"
-                type="number"
-                min={0}
-                max={600}
-                value={options.tiktok.coverSec}
-                onChange={(event) => setOptions((prev) => ({ ...prev, tiktok: { ...prev.tiktok, coverSec: Number(event.target.value) } }))}
-              />
-            </Field>
-            <div className="stack tight">
-              <Toggle checked={options.tiktok.comments} onChange={(value) => setOptions((prev) => ({ ...prev, tiktok: { ...prev.tiktok, comments: value } }))} label="Allow comments" />
-              <Toggle checked={options.tiktok.duet} onChange={(value) => setOptions((prev) => ({ ...prev, tiktok: { ...prev.tiktok, duet: value } }))} label="Allow duets" />
-              <Toggle checked={options.tiktok.stitch} onChange={(value) => setOptions((prev) => ({ ...prev, tiktok: { ...prev.tiktok, stitch: value } }))} label="Allow stitches" />
-            </div>
-          </PlatformCard>
-
-          <PlatformCard label="Instagram" platform="instagram" connected={connected('instagram')} onSetup={props.onOpenSettings}>
-            <Toggle
-              checked={options.instagram.shareToFeed}
-              onChange={(value) => setOptions((prev) => ({ ...prev, instagram: { ...prev.instagram, shareToFeed: value } }))}
-              label="Also share to the feed"
-            />
-            <Toggle
-              checked={options.instagram.ownUrl}
-              onChange={(value) => setOptions((prev) => ({ ...prev, instagram: { ...prev.instagram, ownUrl: value } }))}
-              label="Use my own public video link"
-              hint={
-                settings.instagramHostMode === 'catbox' && settings.instagramCatboxOptIn
-                  ? 'Off = each clip is uploaded to catbox.moe so Instagram can fetch it.'
-                  : 'Off = Instagram posting is blocked until you enable hosting or paste a link.'
-              }
-            />
-            {options.instagram.ownUrl ? (
-              <Field label="Public HTTPS link (used for every clip)">
-                <input
-                  className="input"
-                  value={options.instagram.videoUrl}
-                  onChange={(event) => setOptions((prev) => ({ ...prev, instagram: { ...prev.instagram, videoUrl: event.target.value } }))}
-                  placeholder="https://…/clip.mp4"
-                />
-              </Field>
-            ) : null}
-          </PlatformCard>
-        </div>
       </section>
 
       <div className="publish-bar">
@@ -477,32 +390,5 @@ export function PublishView(props: PublishViewProps): ReactNode {
         onOpen={(url) => void api.openExternal(url)}
       />
     </div>
-  )
-}
-
-function PlatformCard(props: {
-  label: string
-  platform: SocialPlatform
-  connected: boolean
-  onSetup: () => void
-  children: ReactNode
-}): ReactNode {
-  return (
-    <section className={`card platform-card ${props.connected ? 'is-on' : ''}`}>
-      <header className="platform-head">
-        <span className={`platform-badge platform-${props.platform}`}>{props.label}</span>
-        {props.connected ? <Pill tone="ok">connected</Pill> : <Pill tone="muted">not connected</Pill>}
-      </header>
-      {props.connected ? (
-        <div className="platform-fields">{props.children}</div>
-      ) : (
-        <div className="stack">
-          <p className="muted small">Connect the account in Settings to publish here.</p>
-          <Button size="sm" variant="subtle" onClick={props.onSetup}>
-            Settings
-          </Button>
-        </div>
-      )}
-    </section>
   )
 }
