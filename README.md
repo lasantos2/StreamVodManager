@@ -45,6 +45,7 @@ Useful scripts:
 | `npm run fetch-tools` | Fetches `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe` into `resources/bin` |
 | `npm run e2e-cut` | Headless pipeline test: downloads a real public VOD slice, cuts + renders it, probes the result |
 | `npm run e2e-publish` | OAuth/PKCE/loopback, chunk plans, request bodies, multipart and composer-validation checks |
+| `npm run e2e-twitch` | Twitch payload handling: the nested Get Stream Markers envelope, duration and VOD-id parsing (fixtures) |
 | `npm run e2e-adapters` | YouTube/TikTok/Instagram adapters against a stubbed `fetch`: URLs, headers, resume, polling, analytics parsing |
 | `npm run dist` | Builds a Windows installer into `dist/` (run `fetch-tools` first) |
 

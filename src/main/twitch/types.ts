@@ -34,6 +34,20 @@ export interface HelixMarker {
   url?: string
 }
 
+/** One video inside a Get Stream Markers response. */
+export interface HelixMarkersVideo {
+  video_id?: string
+  markers?: HelixMarker[]
+}
+
+/** Get Stream Markers groups markers by user, then by video. */
+export interface HelixMarkersUser {
+  user_id?: string
+  user_login?: string
+  user_name?: string
+  videos?: HelixMarkersVideo[]
+}
+
 export interface Paginated<T> {
   data: T[]
   pagination?: { cursor?: string }

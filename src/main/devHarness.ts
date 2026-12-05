@@ -120,7 +120,28 @@ export async function attachHarness(win: BrowserWindow, deps: HarnessDeps): Prom
       await sleep(1600)
       await shot('03-queue-progress')
     } else {
-      await shot('02-empty-detail')
+      // Real account: refresh the broadcast list, open the newest VOD and report
+      // how many markers the API returned vs. how many rows the list shows.
+      const refreshed = await run(
+        `(() => {
+          const button = [...document.querySelectorAll('.list-head button')].find((b) => /Refresh/i.test(b.textContent || ''))
+          if (!button) return 'no refresh button'
+          button.click()
+          return 'refreshed'
+        })()`
+      )
+      console.log(`[harness] broadcast list: ${refreshed}`)
+      await waitFor(`document.querySelector('.vod-card')`, 45_000)
+      await sleep(1200)
+      await run(`document.querySelector('.vod-card')?.click()`)
+      await waitFor(`document.querySelectorAll('.marker-row').length > 0`, 45_000)
+      await sleep(600)
+      const rows = await run(`document.querySelectorAll('.marker-row').length`)
+      const badge = await run(`document.querySelector('.markers-head .count')?.textContent`)
+      const vodTitle = await run(`document.querySelector('.detail-title h1')?.textContent`)
+      console.log(`[harness] newest VOD: ${vodTitle}`)
+      console.log(`[harness] marker rows rendered: ${rows} (badge: ${badge})`)
+      await shot('02-live-markers')
     }
 
     // Publish tab

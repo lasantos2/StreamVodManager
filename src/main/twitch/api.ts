@@ -6,17 +6,18 @@
 import type { Marker, User, Vod } from '@shared/types'
 import type { AuthManager } from './auth'
 import type { Store } from '../store'
-import type { HelixMarker, HelixUser, HelixVideo, Paginated } from './types'
+import type { HelixUser, HelixVideo, Paginated } from './types'
+import { flattenMarkers } from './markers.ts'
 
 const BASE = 'https://api.twitch.tv/helix'
 
 export class HelixError extends Error {
-  constructor(
-    readonly status: number,
-    message: string
-  ) {
+  readonly status: number
+
+  constructor(status: number, message: string) {
     super(message)
     this.name = 'HelixError'
+    this.status = status
   }
 }
 
@@ -50,17 +51,6 @@ export function mapVod(raw: HelixVideo): Vod {
   }
 }
 
-export function mapMarker(raw: HelixMarker, videoId: string): Marker {
-  return {
-    id: raw.id,
-    videoId,
-    positionSec: Math.max(0, Math.floor(Number(raw.position_seconds) || 0)),
-    description: raw.description?.trim() ?? '',
-    createdAt: raw.created_at ?? null,
-    source: 'twitch'
-  }
-}
-
 export function mapUser(raw: HelixUser): User {
   return {
     id: raw.id,
@@ -71,10 +61,13 @@ export function mapUser(raw: HelixUser): User {
 }
 
 export class HelixApi {
-  constructor(
-    private auth: AuthManager,
-    private store: Store
-  ) {}
+  private auth: AuthManager
+  private store: Store
+
+  constructor(auth: AuthManager, store: Store) {
+    this.auth = auth
+    this.store = store
+  }
 
   private clientId(): string {
     const id = this.store.settings.clientId.trim()
@@ -144,22 +137,30 @@ export class HelixApi {
     return raw ? mapVod(raw) : null
   }
 
-  /** All markers of one VOD, following pagination. */
-  async listMarkers(videoId: string): Promise<Marker[]> {
-    const markers: Marker[] = []
-    let cursor: string | undefined
-    for (let page = 0; page < 20; page += 1) {
-      const json = await this.request<Paginated<HelixMarker>>('/streams/markers', {
-        video_id: videoId,
-        first: '100',
-        after: cursor
-      })
-      markers.push(...(json.data ?? []).map((raw) => mapMarker(raw, videoId)))
-      cursor = json.pagination?.cursor
-      if (!cursor) break
+/**
+ * All markers of one VOD. The endpoint groups markers per user and per video
+ * (`data[].videos[].markers[]`), so every page is flattened before merging.
+ */
+async listMarkers(videoId: string): Promise<Marker[]> {
+  const markers: Marker[] = []
+  const seen = new Set<string>()
+  let cursor: string | undefined
+  for (let page = 0; page < 20; page += 1) {
+    const json = await this.request<{ data?: unknown; pagination?: { cursor?: string } }>('/streams/markers', {
+      video_id: videoId,
+      first: '100',
+      after: cursor
+    })
+    for (const marker of flattenMarkers(json.data, videoId)) {
+      if (seen.has(marker.id)) continue
+      seen.add(marker.id)
+      markers.push(marker)
     }
-    return markers.sort((a, b) => a.positionSec - b.positionSec)
+    cursor = json.pagination?.cursor
+    if (!cursor) break
   }
+  return markers.sort((a, b) => a.positionSec - b.positionSec || a.id.localeCompare(b.id))
+}
 }
 
 export function vodUrlFor(vodId: string): string {
