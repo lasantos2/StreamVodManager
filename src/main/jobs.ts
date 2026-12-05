@@ -23,6 +23,8 @@ const ACTIVE: Job['status'][] = ['downloading', 'cutting', 'rendering']
 export class JobQueue {
   private controllers = new Map<string, AbortController>()
   private pumping = false
+  /** Resolvers waiting for a specific job to reach a terminal state. */
+  private waiters = new Map<string, Array<(job: Job) => void>>()
 
   constructor(private ctx: JobQueueContext) {}
 
@@ -32,6 +34,35 @@ export class JobQueue {
 
   list(): Job[] {
     return [...this.jobs()].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  }
+
+  get(jobId: string): Job | undefined {
+    return this.jobs().find((job) => job.id === jobId)
+  }
+
+  /** Enqueues a single clip and returns it (used by the publish batch exporter). */
+  enqueueOne(spec: ClipSpec, opts: { vertical: boolean }): Job {
+    const [job] = this.enqueue([spec], opts)
+    if (!job) throw new Error('Could not queue the clip export')
+    return job
+  }
+
+  /** Resolves when the job finishes (done, failed or cancelled). */
+  waitForCompletion(jobId: string): Promise<Job> {
+    const existing = this.get(jobId)
+    if (existing && ['done', 'failed', 'cancelled'].includes(existing.status)) return Promise.resolve(existing)
+    return new Promise((resolve) => {
+      const list = this.waiters.get(jobId) ?? []
+      list.push(resolve)
+      this.waiters.set(jobId, list)
+    })
+  }
+
+  private settle(job: Job): void {
+    const list = this.waiters.get(job.id)
+    if (!list) return
+    this.waiters.delete(job.id)
+    for (const resolve of list) resolve(job)
   }
 
   enqueue(specs: ClipSpec[], opts: { vertical: boolean }): Job[] {
@@ -285,6 +316,7 @@ export class JobQueue {
       void rm(workDir, { recursive: true, force: true })
     } finally {
       this.controllers.delete(job.id)
+      this.settle(job)
       void this.ctx.store.persist()
       void this.pump()
     }

@@ -135,6 +135,7 @@ async function bootstrap(): Promise<void> {
     store,
     accounts,
     tools: () => tools.resolve(),
+    clips: jobs,
     emitJob: (job) => send(CH.evPublishJob, job),
     emitPosts: (posts) => send(CH.evPosts, posts),
     toast,
@@ -161,6 +162,8 @@ async function bootstrap(): Promise<void> {
   })
 
   void tools.refresh()
+  // Resumes anything that was waiting for a quota reset when the app was closed.
+  publisher.start()
 
   createWindow()
 

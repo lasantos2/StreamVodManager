@@ -1,11 +1,14 @@
 /** Every IPC handler. Input is validated here; renderers never touch fs or net. */
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { CH } from '@shared/api'
 import type { Bootstrap, ClipExportRequest, PollResult } from '@shared/api'
 import type {
   ClipSpec,
   Marker,
+  ClipDraftInput,
+  PublishBatchRequest,
   PublishPrivacy,
   PublishTargetInput,
   Settings,
@@ -101,6 +104,38 @@ function sanitiseTarget(raw: unknown): PublishTargetInput {
   }
 }
 
+/** One clip of a publish batch: a marker window to export, or an existing file. */
+function sanitiseClip(raw: unknown): ClipDraftInput {
+  const input = (raw ?? {}) as Record<string, unknown>
+  const text = (value: unknown, max: number): string => (typeof value === 'string' ? value.slice(0, max) : '')
+  const targets = Array.isArray(input.targets) ? input.targets.map((target) => sanitiseTarget(target)) : []
+
+  const spec = (input.clipSpec ?? null) as Record<string, unknown> | null
+  const clipSpec: ClipSpec | undefined =
+    spec && typeof spec === 'object' && typeof spec.vodId === 'string' && spec.vodId
+      ? {
+          markerId: String(spec.markerId ?? ''),
+          vodId: String(spec.vodId),
+          title: String(spec.title ?? '').slice(0, 200),
+          startSec: Math.max(0, Math.round(Number(spec.startSec) || 0)),
+          endSec: Math.max(1, Math.round(Number(spec.endSec) || 0))
+        }
+      : undefined
+
+  const filePath = typeof input.filePath === 'string' && input.filePath.trim() ? input.filePath : undefined
+  if (!clipSpec && !filePath) throw new Error('Every clip needs a marker window or a file')
+
+  return {
+    key: text(input.key, 200) || clipSpec?.markerId || filePath || '',
+    markerId: clipSpec?.markerId,
+    vodId: clipSpec?.vodId,
+    label: text(input.label, 120),
+    clipSpec,
+    filePath,
+    targets
+  }
+}
+
 export function registerIpc(deps: IpcDeps): void {
   const { store, auth, api, jobs, tools, mockJobs, accounts, publisher, endpoint, toast } = deps
   const win = (): BrowserWindow | null => deps.getWindow()
@@ -114,6 +149,12 @@ export function registerIpc(deps: IpcDeps): void {
     const owner = win()
     const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
     return result.canceled || !result.filePaths[0] ? null : result.filePaths[0]
+  }
+
+  const saveDialog = async (options: Electron.SaveDialogOptions): Promise<string | null> => {
+    const owner = win()
+    const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options)
+    return result.canceled || !result.filePath ? null : result.filePath
   }
 
   // ---- bootstrap ---------------------------------------------------------
@@ -132,6 +173,7 @@ export function registerIpc(deps: IpcDeps): void {
     vods: isMock ? mockVods() : [...store.state.vods].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     accounts: accounts.list(),
     publishJobs: publisher.jobs(),
+    publishBatches: publisher.batches().map((view) => view.batch),
     posts: publisher.posts(),
     appVersion: app.getVersion(),
     isMock,
@@ -401,6 +443,42 @@ export function registerIpc(deps: IpcDeps): void {
     return publisher.enqueue({ filePath, targets })
   })
 
+  on(CH.publishEnqueueBatch, async (requestUntyped) => {
+    const request = (requestUntyped ?? {}) as { label?: unknown; clips?: unknown }
+    const rawClips = Array.isArray(request.clips) ? request.clips : []
+    const clips: ClipDraftInput[] = rawClips.map((raw) => sanitiseClip(raw))
+    if (clips.length === 0) throw new Error('Select at least one clip to publish')
+    return publisher.enqueueBatch({
+      label: typeof request.label === 'string' ? request.label.slice(0, 120) : '',
+      clips
+    } satisfies PublishBatchRequest)
+  })
+
+  on(CH.publishBatches, async () => publisher.batches().map((view) => view.batch))
+  on(CH.publishVerifyBatch, async (id) => {
+    if (typeof id !== 'string') throw new Error('Missing batch id')
+    return publisher.verifyBatch(id)
+  })
+  on(CH.publishRetryFailed, async (id) => {
+    if (typeof id !== 'string') throw new Error('Missing batch id')
+    return publisher.retryFailed(id)
+  })
+  on(CH.publishCancelBatch, async (id) => {
+    if (typeof id !== 'string') throw new Error('Missing batch id')
+    return publisher.cancelWaiting(id)
+  })
+  on(CH.publishExportLog, async (id) => {
+    if (typeof id !== 'string') throw new Error('Missing batch id')
+    const path = await saveDialog({
+      title: 'Save the publish log',
+      defaultPath: join(store.settings.outputDir || deps.defaultOutputDir, `publish-log-${id.slice(0, 8)}.csv`),
+      filters: [{ name: 'CSV', extensions: ['csv'] }]
+    })
+    if (!path) return null
+    await publisher.exportBatchLog(id, path)
+    return path
+  })
+
   on(CH.publishJobs, async () => publisher.jobs())
   on(CH.publishCancel, async (id) => {
     if (typeof id === 'string') publisher.cancel(id)
@@ -460,6 +538,9 @@ export function registerIpc(deps: IpcDeps): void {
       next.instagramHostMode = patch.instagramHostMode
     }
     if (typeof patch.instagramCatboxOptIn === 'boolean') next.instagramCatboxOptIn = patch.instagramCatboxOptIn
+    if (patch.youtubeDailyCap !== undefined) next.youtubeDailyCap = clampNumber(patch.youtubeDailyCap, 1, 50, 6)
+    if (patch.tiktokDailyCap !== undefined) next.tiktokDailyCap = clampNumber(patch.tiktokDailyCap, 1, 50, 12)
+    if (patch.instagramDailyCap !== undefined) next.instagramDailyCap = clampNumber(patch.instagramDailyCap, 1, 50, 25)
     if (typeof patch.localEndpointEnabled === 'boolean') next.localEndpointEnabled = patch.localEndpointEnabled
     if (typeof patch.webhookVerifyToken === 'string') next.webhookVerifyToken = patch.webhookVerifyToken.trim().slice(0, 120)
     if (typeof patch.publicBaseUrl === 'string') {

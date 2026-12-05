@@ -9,6 +9,8 @@ import type {
   Marker,
   MediaCheck,
   PostRecord,
+  PublishBatch,
+  PublishBatchRequest,
   PublishJob,
   PublishRequest,
   PublishSource,
@@ -71,6 +73,12 @@ export const CH = {
   publishPickFile: 'publish:pickFile',
   publishCheck: 'publish:check',
   publishEnqueue: 'publish:enqueue',
+  publishEnqueueBatch: 'publish:enqueueBatch',
+  publishBatches: 'publish:batches',
+  publishVerifyBatch: 'publish:verifyBatch',
+  publishExportLog: 'publish:exportLog',
+  publishCancelBatch: 'publish:cancelBatch',
+  publishRetryFailed: 'publish:retryFailed',
   publishJobs: 'publish:jobs',
   publishCancel: 'publish:cancel',
   publishRetry: 'publish:retry',
@@ -104,6 +112,7 @@ export interface Bootstrap {
   vods: Vod[]
   accounts: AccountState[]
   publishJobs: PublishJob[]
+  publishBatches: PublishBatch[]
   posts: PostRecord[]
   appVersion: string
   isMock: boolean
@@ -194,6 +203,12 @@ export interface AppApi {
     pickFile(): Promise<{ path: string; check: MediaCheck } | null>
     check(path: string): Promise<MediaCheck>
     enqueue(req: PublishRequest): Promise<PublishJob[]>
+    enqueueBatch(req: PublishBatchRequest): Promise<{ batch: PublishBatch; jobs: PublishJob[] }>
+    batches(): Promise<PublishBatch[]>
+    verifyBatch(id: string): Promise<PublishJob[]>
+    exportLog(id: string): Promise<string | null>
+    cancelBatch(id: string): Promise<PublishJob[]>
+    retryFailed(id: string): Promise<PublishJob[]>
     jobs(): Promise<PublishJob[]>
     cancel(id: string): Promise<void>
     retry(id: string): Promise<void>

@@ -14,7 +14,7 @@ import type { PostMetrics, PostRecord } from '@shared/types'
 import { buildAuthorizeUrl } from '../../core/publish/oauth.mts'
 import { INSTAGRAM_GRAPH, instagramContainerParams, instagramContainerState } from '../../core/publish/plans.mts'
 import { describeMetaOAuthError } from '../../core/publish/meta-errors.mts'
-import type { Credentials, PlatformAdapter, Profile, PublishContext, PublishInput, PublishResult } from './adapters'
+import type { Credentials, PlatformAdapter, Profile, PublishContext, PublishInput, PublishResult, VerifyResult } from './adapters'
 import { bearer, describeBody, formBody, HttpError, requestJson, sleep } from './http.ts'
 
 const IG_SCOPES = ['instagram_business_basic', 'instagram_business_content_publish', 'instagram_business_manage_insights']
@@ -390,6 +390,22 @@ export const instagramAdapter: PlatformAdapter = {
     }
     ctx.onProgress(100, 'published to Instagram', 'processing')
     return { postId: published.id, postUrl }
+  },
+
+  async verifyPosts(creds, token, records: PostRecord[]): Promise<Map<string, VerifyResult>> {
+    const graph = token.graphHost ?? graphHost(creds)
+    const result = new Map<string, VerifyResult>()
+    for (const record of records) {
+      try {
+        const media = await requestJson<{ id?: string; permalink?: string }>(`${graph}/${record.postId}?fields=id,permalink`, {
+          headers: bearer(token.accessToken)
+        })
+        result.set(record.postId, { ok: Boolean(media.id), url: media.permalink })
+      } catch {
+        result.set(record.postId, { ok: false, note: 'Instagram did not return this media' })
+      }
+    }
+    return result
   },
 
   async analytics(creds, token, records: PostRecord[]): Promise<Map<string, PostMetrics>> {

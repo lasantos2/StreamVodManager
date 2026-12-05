@@ -45,6 +45,12 @@ export interface PublishContext {
   signal: AbortSignal
 }
 
+export interface VerifyResult {
+  ok: boolean
+  url?: string
+  note?: string
+}
+
 export interface PublishResult {
   postId: string
   postUrl?: string
@@ -71,4 +77,6 @@ export interface PlatformAdapter {
   profile(creds: Credentials, token: TokenSet): Promise<Profile>
   publish(creds: Credentials, token: TokenSet, input: PublishInput, ctx: PublishContext): Promise<PublishResult>
   analytics(creds: Credentials, token: TokenSet, records: PostRecord[]): Promise<Map<string, PostMetrics>>
+  /** Optional: re-query the platform to confirm that the posts still exist. */
+  verifyPosts?(creds: Credentials, token: TokenSet, records: PostRecord[]): Promise<Map<string, VerifyResult>>
 }

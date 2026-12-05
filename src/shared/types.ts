@@ -140,6 +140,10 @@ export interface Settings {
   instagramCatboxOptIn: boolean
   /** Default visibility preselected in the composer. */
   defaultPrivacy: PublishPrivacy
+  /** Uploads allowed per platform per local day (YouTube's quota is the real limit). */
+  youtubeDailyCap: number
+  tiktokDailyCap: number
+  instagramDailyCap: number
   /**
    * Optional OAuth redirect URI overrides. Empty = the built-in loopback
    * (http://127.0.0.1:<port>/callback). Platforms that insist on HTTPS
@@ -233,7 +237,59 @@ export interface PublishRequest {
   targets: PublishTargetInput[]
 }
 
-export type PublishStatus = 'queued' | 'uploading' | 'processing' | 'posted' | 'failed' | 'cancelled'
+/** One clip inside a batch, already resolved by the composer (defaults + overrides applied). */
+export interface ClipDraftInput {
+  /** Marker id, or the file path for clips added with "choose a file". */
+  key: string
+  markerId?: string
+  vodId?: string
+  /** "12:50 — Balls near me :3" */
+  label: string
+  /** Present when the file still has to be exported from the broadcast. */
+  clipSpec?: ClipSpec
+  /** Present when the user picked a finished file. */
+  filePath?: string
+  /** Only the enabled platforms, with title/caption/tags already resolved. */
+  targets: PublishTargetInput[]
+}
+
+export interface PublishBatchRequest {
+  clips: ClipDraftInput[]
+  label: string
+}
+
+export interface PublishBatch {
+  id: string
+  createdAt: string
+  label: string
+  /** Clips the user asked to publish. */
+  clipCount: number
+  /** Clips × platforms. */
+  jobCount: number
+  platforms: SocialPlatform[]
+  notes?: string
+}
+
+export interface BatchSummary {
+  requested: number
+  posted: number
+  failed: number
+  /** Queued or actively running. */
+  pending: number
+  /** Parked until a platform's quota resets. */
+  waiting: number
+  cancelled: number
+  verified: number
+}
+
+/** A batch with its live job list, as the renderer receives it. */
+export interface BatchView {
+  batch: PublishBatch
+  summary: BatchSummary
+  jobs: PublishJob[]
+}
+
+export type PublishStatus = 'queued' | 'exporting' | 'uploading' | 'processing' | 'posted' | 'failed' | 'cancelled'
 
 export interface PublishJob {
   id: string
@@ -252,6 +308,19 @@ export interface PublishJob {
   error?: string
   createdAt: string
   finishedAt?: string
+  batchId?: string
+  batchLabel?: string
+  /** Position of the clip inside its batch (0-based). */
+  clipIndex?: number
+  clipLabel?: string
+  /** Kept so an interrupted export can be resumed. */
+  clipSpec?: ClipSpec
+  attempts?: number
+  /** Set while the job waits for a platform's daily quota to reset. */
+  deferredUntil?: string
+  verified?: boolean
+  verifiedAt?: string
+  verifyNote?: string
 }
 
 export interface PostMetrics {

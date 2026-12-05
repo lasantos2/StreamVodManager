@@ -5,7 +5,7 @@
 import type { PostMetrics, PostRecord } from '../../shared/types'
 import { buildAuthorizeUrl } from '../../core/publish/oauth.mts'
 import { planTiktokChunks, tiktokInitBody } from '../../core/publish/plans.mts'
-import type { PlatformAdapter, Profile, PublishContext, PublishInput, PublishResult, TokenSet } from './adapters'
+import type { PlatformAdapter, Profile, PublishContext, PublishInput, PublishResult, TokenSet, VerifyResult } from './adapters'
 import { bearer, describeBody, formBody, HttpError, requestJson, requestJsonBigIds, sleep } from './http.ts'
 import { describeTikTokOAuthError } from '../../core/publish/meta-errors.mts'
 import { putFileRange } from './upload.ts'
@@ -240,6 +240,26 @@ export const tiktokAdapter: PlatformAdapter = {
       ctx.onProgress(85, `TikTok is processing (${lastState.toLowerCase().replace(/_/g, ' ') || 'waiting'})`, 'processing')
     }
     throw new Error(`TikTok did not finish processing in time (last state: ${lastState || 'unknown'}). Check your TikTok profile — the video may still appear.`)
+  },
+
+  /** Confirms the posts still exist with POST /video/query/ (already used for analytics). */
+  async verifyPosts(_creds, token, records: PostRecord[]): Promise<Map<string, VerifyResult>> {
+    const result = new Map<string, VerifyResult>()
+    const ids = records.map((record) => record.postId).filter((id) => /^\d+$/.test(id))
+    for (let index = 0; index < ids.length; index += 20) {
+      const chunk = ids.slice(index, index + 20)
+      const url = `${API}/video/query/?fields=id,share_url,view_count`
+      const json = await requestJson<TikTokEnvelope<{ videos?: TikTokVideo[] }>>(url, {
+        method: 'POST',
+        headers: { ...bearer(token.accessToken), 'Content-Type': 'application/json; charset=UTF-8' },
+        body: JSON.stringify({ filters: { video_ids: chunk } })
+      })
+      for (const video of unwrap(json, 'verifying posts').videos ?? []) {
+        if (!video.id) continue
+        result.set(String(video.id), { ok: true, url: video.share_url })
+      }
+    }
+    return result
   },
 
   async analytics(_creds, token, records: PostRecord[]): Promise<Map<string, PostMetrics>> {

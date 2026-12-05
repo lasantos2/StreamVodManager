@@ -5,7 +5,7 @@
 import type { PostMetrics, PostRecord } from '../../shared/types'
 import { buildAuthorizeUrl } from '../../core/publish/oauth.mts'
 import { YOUTUBE_UPLOAD_URL, youtubeInitBody, youtubeResumeOffset } from '../../core/publish/plans.mts'
-import type { PlatformAdapter, Profile, PublishContext, PublishInput, PublishResult, TokenSet } from './adapters'
+import type { PlatformAdapter, Profile, PublishContext, PublishInput, PublishResult, TokenSet, VerifyResult } from './adapters'
 import { bearer, describeBody, formBody, HttpError, requestJson } from './http.ts'
 import { putFileRange } from './upload.ts'
 
@@ -184,6 +184,28 @@ export const youtubeAdapter: PlatformAdapter = {
       }
     }
     throw new Error('The YouTube upload did not complete — try again.')
+  },
+
+  /** Confirms the uploads still exist with GET /videos (1 quota unit per 50 ids). */
+  async verifyPosts(_creds, token, records: PostRecord[]): Promise<Map<string, VerifyResult>> {
+    const result = new Map<string, VerifyResult>()
+    const ids = records.map((record) => record.postId).filter(Boolean)
+    for (let index = 0; index < ids.length; index += 50) {
+      const chunk = ids.slice(index, index + 50)
+      const url = `${DATA_API}/videos?part=status,snippet&id=${chunk.join(',')}`
+      const json = await requestJson<{ items?: Array<{ id: string; status?: { privacyStatus?: string } }> }>(url, {
+        headers: bearer(token.accessToken)
+      })
+      for (const item of json.items ?? []) {
+        const privacy = item.status?.privacyStatus
+        result.set(item.id, {
+          ok: true,
+          url: `https://youtube.com/shorts/${item.id}`,
+          note: privacy && privacy !== 'public' ? `YouTube reports this video as ${privacy}` : undefined
+        })
+      }
+    }
+    return result
   },
 
   async analytics(_creds, token, records: PostRecord[]): Promise<Map<string, PostMetrics>> {

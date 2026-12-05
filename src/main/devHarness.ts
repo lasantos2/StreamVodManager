@@ -144,37 +144,68 @@ export async function attachHarness(win: BrowserWindow, deps: HarnessDeps): Prom
       await shot('02-live-markers')
     }
 
-    // Publish tab
+    // Publish tab: 12 marker clips, TikTok/Instagram skipped, YouTube cap 6.
     await run(`document.querySelector('[data-view="publish"]').click()`)
     await waitFor(`document.querySelector('.platform-card')`, 15_000)
-    await shot('04-publish')
 
     if (mock) {
-      await fill('.textarea', 'insane 1v4 clutch on the last round #shorts #valorant')
+      await waitFor(`document.querySelectorAll('.clip-row-card').length >= 12`, 20_000)
+      const clipCount = await run(`document.querySelectorAll('.clip-row-card').length`)
+      console.log(`[harness] clip rows from markers: ${clipCount}`)
+      await fill('.publish-page .textarea', 'insane 1v4 clutch on the last round #shorts #valorant')
+      await sleep(200)
+      for (const platform of ['tiktok', 'instagram']) {
+        await run(`document.querySelector('[data-platform="${platform}"]')?.click()`)
+      }
       await sleep(300)
-      // Skip Instagram to prove a subset can be posted.
-      await run("document.querySelector('[data-platform=\"instagram\"]')?.click()")
-      await sleep(400)
-      await shot('04b-publish-subset')
-      console.log(`[harness] post button after skipping Instagram: ${await run(`document.querySelector('.publish-bar .btn-primary')?.textContent`)}`)
+
+      // Give the first clip its own title to exercise per-clip overrides.
+      await run(`document.querySelector('.clip-row-card .clip-row-tags button')?.click()`)
+      await sleep(300)
+      await run(`document.querySelector('.clip-overrides .override-field .toggle input')?.click()`)
+      await sleep(200)
+      await fill('.clip-overrides .override-field input.input', 'Custom title for clip 1 #shorts')
+      await run(`document.querySelector('.clip-row-card')?.scrollIntoView({ block: 'center' })`)
+      await shot('04b-publish-selection')
+      console.log(`[harness] selection summary: ${await run(`document.querySelector('.publish-bar .muted.small')?.textContent`)}`)
+      console.log(`[harness] quota line: ${await run(`document.querySelector('.publish-bar .text-warn')?.textContent`)}`)
+
       await waitFor(`document.querySelector('.publish-bar .btn-primary:not(:disabled)')`, 10_000)
-      console.log(`[harness] publish button: ${await run(`(() => {
-        const btn = document.querySelector('.publish-bar .btn-primary')
-        if (!btn) return 'missing'
-        if (btn.disabled) return 'disabled'
-        btn.click()
-        return 'clicked'
-      })()`)}`)
-      await sleep(1200)
-      await run(`document.querySelector('.publish-job')?.scrollIntoView({ block: 'center' })`)
-      await shot('05-publish-uploading')
-      console.log(`[harness] publish jobs created: ${await run(`document.querySelectorAll('.publish-job').length`)}`)
-      const posted = await waitFor(`document.querySelectorAll('.posts-table tbody tr').length > 0`, 40_000)
-      console.log(`[harness] posts recorded: ${posted}`)
+      await run(`document.querySelector('.publish-bar .btn-primary')?.click()`)
+
+      const logged = await waitFor(`document.querySelectorAll('.batch-log tbody tr').length >= 12`, 60_000)
+      console.log(`[harness] batch log rows: ${await run(`document.querySelectorAll('.batch-log tbody tr').length`)} (waited: ${logged})`)
+      // Wait until the queue settles: YouTube's cap lets 6 through, the other 6 defer.
+      const settled = await waitFor(
+        `/6 PUBLISHED/i.test(document.querySelector('.batch-summary')?.innerText || '')`,
+        90_000
+      )
+      await run(`document.querySelector('.batch-card')?.scrollIntoView({ block: 'center' })`)
+      await sleep(600)
+      console.log(`[harness] batch settled: ${settled}`)
+      console.log(`[harness] batch summary: ${await run(`document.querySelector('.batch-summary')?.innerText`)}`)
+      const posted = await run(`[...document.querySelectorAll('.batch-log tbody tr')].filter((row) => /POSTED/i.test(row.innerText)).length`)
+      const waiting = await run(`[...document.querySelectorAll('.batch-log tbody tr')].filter((row) => /RESUMING|CAP REACHED/i.test(row.innerText)).length`)
+      const custom = await run(`(document.querySelector('.batch-log tbody tr')?.innerText || '').includes('Custom title for clip 1')`)
+      console.log(`[harness] posted rows: ${posted} · waiting rows: ${waiting}`)
+      console.log(`[harness] per-clip title used: ${custom}`)
+      await shot('05-batch-settled')
+
+      // Verify the published posts against the (mocked) platform.
+      await run(`[...document.querySelectorAll('.batch-actions button')].find((b) => /Verify/i.test(b.textContent || ''))?.click()`)
+      await waitFor(`/verified/i.test(document.querySelector('.batch-summary')?.innerText || '')`, 20_000)
+      await sleep(500)
+      console.log(`[harness] after verify: ${await run(`document.querySelector('.batch-summary')?.innerText`)}`)
+      await shot('06-batch-verified')
+
       await clickText('Refresh metrics')
       await sleep(900)
-      await run(`document.querySelector('.posts-table')?.scrollIntoView({ block: 'center' })`)
-      await shot('06-publish-posts')
+    } else {
+      // Real account: the newest broadcast's markers become the selectable clips.
+      await waitFor(`document.querySelectorAll('.clip-row-card').length > 0`, 30_000)
+      const clips = await run(`document.querySelectorAll('.clip-row-card').length`)
+      console.log(`[harness] publish clip rows for the newest broadcast: ${clips}`)
+      await shot('04-publish')
     }
 
     await run(`document.querySelector('[data-view="settings"]').click()`)

@@ -7,7 +7,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { safeStorage } from 'electron'
-import type { Job, Marker, PostRecord, PublishJob, Settings, StoredToken, Vod } from '@shared/types'
+import type { Job, Marker, PostRecord, PublishBatch, PublishJob, Settings, SocialPlatform, StoredToken, Vod } from '@shared/types'
 
 export interface PersistedState {
   vods: Vod[]
@@ -15,6 +15,9 @@ export interface PersistedState {
   jobs: Job[]
   publishJobs: PublishJob[]
   posts: PostRecord[]
+  publishBatches: PublishBatch[]
+  /** Per-platform ISO date until which uploads are paused after a quota error. */
+  publishPauses: Partial<Record<SocialPlatform, string>>
 }
 
 export function defaultSettings(defaultOutputDir: string): Settings {
@@ -36,6 +39,9 @@ export function defaultSettings(defaultOutputDir: string): Settings {
     instagramHostMode: 'catbox',
     instagramCatboxOptIn: false,
     defaultPrivacy: 'public',
+    youtubeDailyCap: 6,
+    tiktokDailyCap: 12,
+    instagramDailyCap: 25,
     youtubeRedirectUri: '',
     tiktokRedirectUri: '',
     instagramRedirectUri: '',
@@ -76,7 +82,7 @@ export class Store {
     this.statePath = join(dir, 'state.json')
     this.tokenPath = join(dir, 'auth.json')
     this.settings = defaultSettings(defaultOutputDir)
-    this.state = { vods: [], manualMarkers: [], jobs: [], publishJobs: [], posts: [] }
+    this.state = { vods: [], manualMarkers: [], jobs: [], publishJobs: [], posts: [], publishBatches: [], publishPauses: {} }
   }
 
   async init(defaultOutputDir: string): Promise<void> {
@@ -94,13 +100,17 @@ export class Store {
       manualMarkers: [],
       jobs: [],
       publishJobs: [],
-      posts: []
+      posts: [],
+      publishBatches: [],
+      publishPauses: {}
     })
     if (!Array.isArray(this.state.vods)) this.state.vods = []
     if (!Array.isArray(this.state.manualMarkers)) this.state.manualMarkers = []
     if (!Array.isArray(this.state.jobs)) this.state.jobs = []
     if (!Array.isArray(this.state.publishJobs)) this.state.publishJobs = []
     if (!Array.isArray(this.state.posts)) this.state.posts = []
+    if (!Array.isArray(this.state.publishBatches)) this.state.publishBatches = []
+    if (!this.state.publishPauses || typeof this.state.publishPauses !== 'object') this.state.publishPauses = {}
     // Anything that was mid-flight when the app closed can't keep running.
     for (const job of this.state.jobs) {
       if (['downloading', 'cutting', 'rendering', 'queued'].includes(job.status)) {
@@ -109,7 +119,7 @@ export class Store {
       }
     }
     for (const job of this.state.publishJobs) {
-      if (['queued', 'uploading', 'processing'].includes(job.status)) {
+      if (['queued', 'exporting', 'uploading', 'processing'].includes(job.status)) {
         job.status = 'cancelled'
         job.phase = 'interrupted — the app was closed'
       }

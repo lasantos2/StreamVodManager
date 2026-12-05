@@ -45,6 +45,7 @@ Useful scripts:
 | `npm run fetch-tools` | Fetches `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe` into `resources/bin` |
 | `npm run e2e-cut` | Headless pipeline test: downloads a real public VOD slice, cuts + renders it, probes the result |
 | `npm run e2e-publish` | OAuth/PKCE/loopback, chunk plans, request bodies, multipart and composer-validation checks |
+| `npm run e2e-batch` | Upload pacing/quota decisions, batch summaries, per-clip field inheritance, the CSV log |
 | `npm run e2e-twitch` | Twitch payload handling: the nested Get Stream Markers envelope, duration and VOD-id parsing (fixtures) |
 | `npm run e2e-adapters` | YouTube/TikTok/Instagram adapters against a stubbed `fetch`: URLs, headers, resume, polling, analytics parsing |
 | `npm run dist` | Builds a Windows installer into `dist/` (run `fetch-tools` first) |
@@ -97,18 +98,26 @@ Output files use the template in **Settings → Output**, default
 
 ## Publishing to YouTube Shorts, TikTok and Instagram Reels
 
-The **Publish** tab takes a finished clip and posts it to the three platforms from one composer:
+The **Publish** tab publishes a **batch** of clips from one broadcast:
 
-1. Pick a clip (recent exports or any file) — the app checks its framing and length first.
-2. Write one caption; it becomes the YouTube description and the TikTok/Instagram caption.
-   YouTube also gets a title (defaults to the first caption line) and tags.
-3. Choose the platforms under **Where to post** — only the chips you enable get a job, and unconnected accounts are
-   skipped automatically, so you can post to YouTube + TikTok and leave Instagram alone. Each platform’s card
-   holds its own options (YouTube visibility and
-   "made for kids", TikTok privacy / comments / duets / stitches / cover frame, Instagram share-to-feed).
-4. **Post** — one job per platform. Each upload streams from disk with progress, cancel and retry.
-5. **Published posts** lists everything with views / likes / comments / shares, a "Refresh metrics"
-   button and a link to the post itself.
+1. **Clips of a broadcast** — pick a past broadcast; every stream marker becomes one selectable clip (a marker
+   means “the last 30 s were interesting”, so the clip ends at the marker). Tick the ones you want, or add a
+   finished file with **Choose a file…**.
+2. **Defaults** — one caption, one YouTube title and one tag list for the whole batch; plus the platform chips
+   and each platform’s options (YouTube visibility / made for kids, TikTok privacy / comments / duets / stitches /
+   cover frame, Instagram share-to-feed).
+3. **Per clip overrides** — expand any clip and flip *caption*, *title* and/or *tags* to **Custom**; that field
+   then belongs to that clip only, everything else keeps following the defaults. Overridden fields are tagged
+   `title custom` in the row.
+4. **Publish** — each clip is exported once (9:16, via the clip queue) and uploaded to each enabled platform.
+   Uploads inside a batch never overlap and are spaced out; clips over a platform’s daily cap stay queued and
+   continue after the quota resets (the app resumes them on its next launch).
+5. **Batches & log** — one card per batch with `published / failed / waiting` counts, a per-upload log (clip,
+   title, platform, status, tries, post link, error), **Verify**, **Export CSV**, **Retry failed** and
+   **Cancel waiting**. A clip counts as published when the platform returned a post id; *Verify* re-queries the
+   platform for every id in the batch and marks each one confirmed or missing.
+
+![The publish tab](website/assets/screenshot-publish.png)
 
 Accounts are connected once in **Settings → Publishing accounts**. Each platform needs its own developer
 app; the app shows copyable redirect URIs and step-by-step instructions inside each card.
@@ -118,6 +127,22 @@ app; the app shows copyable redirect URIs and step-by-step instructions inside e
 | YouTube | Google Cloud project → enable *YouTube Data API v3* + *YouTube Analytics API* → OAuth client of type **Desktop** | any loopback port (Google exempts `127.0.0.1`) | unverified projects can only upload **private** videos; ~6 uploads/day on the default quota; analytics lag 1–2 days |
 | TikTok | app on TikTok for Developers with Login Kit + Content Posting API + Display API | `http://127.0.0.1:51235/callback` | direct posting needs TikTok's **audit**; until then posts go to your inbox privately and analytics only cover videos the app created |
 | Instagram | Meta app with **Instagram API with Instagram Login**, on a professional account | **must be HTTPS** — see the Instagram section below | Instagram downloads the video from a **public HTTPS URL** — the app uploads the clip to catbox.moe for that (opt-in in Settings, or paste your own link per post) |
+
+### Rate limits and quotas
+
+The queue follows each platform’s published limits instead of firing everything at once. Caps are editable in
+**Settings → Publishing limits**:
+
+| Platform | Default cap | Spacing | Why |
+| --- | --- | --- | --- |
+| YouTube | 6 uploads/day | 20 s | one `videos.insert` costs 1,600 of the default 10,000-unit daily quota |
+| TikTok | 12 posts/day | 60 s | no published number; a conservative pace avoids `rate_limit`/`spam_risk` answers |
+| Instagram | 25 posts/day | 60 s | Meta allows 25 API-published posts per 24 hours |
+
+A 12-clip YouTube batch therefore uploads 6 today and keeps the other 6 queued with
+“*daily cap reached (6/6) — resuming after 00:00*”. If a platform answers with a quota or rate-limit error
+anyway, that one upload fails with the platform’s message, the platform pauses until the reset, and the rest
+keep waiting instead of failing one by one. Queue state survives restarts, so the app picks up where it left off.
 
 Login uses the loopback technique: the app opens your browser, catches the redirect on `127.0.0.1`, and
 stores the token encrypted with DPAPI next to your settings. If the browser cannot reach the local
@@ -299,6 +324,7 @@ platform's message is shown in the job row and as a toast.
 | Clips rendered at once | 1–4 parallel jobs |
 | Exact cuts | Off = keyframe copy (fast, can be ~1s off). On = frame-accurate re-encode |
 | Instagram hosting | Auto-upload to catbox.moe (plus the consent toggle) or “I paste a public link” |
+| Publishing limits | Uploads per platform per day (YouTube 6, TikTok 12, Instagram 25 by default) — extra clips wait for the reset |
 | Keep the landscape file | Off = the shorts render replaces the source cut |
 | Cookies file | Optional `cookies.txt` for subscriber-only/restricted VODs |
 

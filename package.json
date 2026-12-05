@@ -16,7 +16,8 @@
     "dist": "npm run build && electron-builder --win",
     "e2e-publish": "node scripts/e2e-publish.mts",
     "e2e-adapters": "node scripts/e2e-adapters.mts",
-    "e2e-twitch": "node scripts/e2e-twitch.mts"
+    "e2e-twitch": "node scripts/e2e-twitch.mts",
+    "e2e-batch": "node scripts/e2e-batch.mts"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",

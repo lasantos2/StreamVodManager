@@ -408,6 +408,74 @@ function input(extra: Partial<PublishInput> = {}): PublishInput {
 }
 
 // ---------------------------------------------------------------------------
+// verifyPosts: confirm a post exists on the platform
+// ---------------------------------------------------------------------------
+{
+  const records: PostRecord[] = [
+    {
+      id: 'v1',
+      platform: 'youtube',
+      postId: 'yt-verified',
+      caption: '',
+      fileName: 'clip.mp4',
+      filePath: videoPath,
+      publishedAt: new Date().toISOString()
+    }
+  ]
+  calls = []
+  respond = () =>
+    new Response(
+      JSON.stringify({ items: [{ id: 'yt-verified', status: { privacyStatus: 'private' } }] }),
+      { status: 200 }
+    )
+  const result = await youtubeAdapter.verifyPosts!(creds, token, records)
+  const entry = result.get('yt-verified')
+  check(entry?.ok === true, 'YouTube verifies an existing video')
+  equal(entry?.url, 'https://youtube.com/shorts/yt-verified', 'verify returns the shorts URL')
+  check(/private/.test(entry?.note ?? ''), 'the privacy status is reported back')
+  check(calls[0]!.url.includes('/videos?part=status,snippet&id=yt-verified'), 'the videos endpoint is queried by id')
+}
+
+{
+  calls = []
+  respond = () => new Response(JSON.stringify({ items: [] }), { status: 200 })
+  const result = await youtubeAdapter.verifyPosts!(creds, token, [
+    { id: 'v2', platform: 'youtube', postId: 'gone', caption: '', fileName: 'c.mp4', filePath: videoPath, publishedAt: new Date().toISOString() }
+  ])
+  equal(result.size, 0, 'a video YouTube no longer returns is not verified')
+}
+
+{
+  calls = []
+  respond = () =>
+    new Response(
+      JSON.stringify({ data: { videos: [{ id: '7300000000000000001', share_url: 'https://tiktok.com/@x/video/1' }] }, error: { code: 'ok' } }),
+      { status: 200 }
+    )
+  const result = await tiktokAdapter.verifyPosts!(creds, token, [
+    { id: 'v3', platform: 'tiktok', postId: '7300000000000000001', caption: '', fileName: 'c.mp4', filePath: videoPath, publishedAt: new Date().toISOString() }
+  ])
+  const entry = result.get('7300000000000000001')
+  check(entry?.ok === true, 'TikTok verifies a post through video/query')
+  equal(entry?.url, 'https://tiktok.com/@x/video/1', 'TikTok returns the share URL')
+}
+
+{
+  calls = []
+  respond = (call) =>
+    call.url.includes('media-ok')
+      ? new Response(JSON.stringify({ id: 'media-ok', permalink: 'https://instagram.com/reel/ok/' }), { status: 200 })
+      : new Response(JSON.stringify({ error: { message: 'Unsupported get request' } }), { status: 400 })
+  const result = await instagramAdapter.verifyPosts!(creds, { ...token, accountId: '17841400000000000' }, [
+    { id: 'v4', platform: 'instagram', postId: 'media-ok', caption: '', fileName: 'c.mp4', filePath: videoPath, publishedAt: new Date().toISOString() },
+    { id: 'v5', platform: 'instagram', postId: 'media-gone', caption: '', fileName: 'c.mp4', filePath: videoPath, publishedAt: new Date().toISOString() }
+  ])
+  check(result.get('media-ok')?.ok === true, 'Instagram verifies existing media')
+  equal(result.get('media-ok')?.url, 'https://instagram.com/reel/ok/', 'Instagram returns the permalink')
+  check(result.get('media-gone')?.ok === false, 'Instagram marks missing media as unverified')
+}
+
+// ---------------------------------------------------------------------------
 // analytics parsing
 // ---------------------------------------------------------------------------
 const records: PostRecord[] = [
