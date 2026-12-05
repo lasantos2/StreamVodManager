@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy policy — Stream VOD Manager</title>
+    <meta
+      name="description"
+      content="How Stream VOD Manager handles data: everything runs on your PC, tokens are encrypted locally, and nothing is sent to us."
+    />
+    <meta name="theme-color" content="#0a0c11" />
+    <link rel="icon" href="assets/icon.png" type="image/png" />
+    <link rel="stylesheet" href="assets/style.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container">
+        <a class="brand" href="index.html">
+          <img src="assets/icon.png" alt="" width="30" height="30" />
+          <strong>Stream VOD <span>Manager</span></strong>
+        </a>
+        <nav class="nav" aria-label="Main">
+          <a href="index.html">Home</a>
+          <a href="index.html#features">Features</a>
+          <a href="tiktok.html">TikTok integration</a>
+          <a href="support.html">Support</a>
+          <a class="btn btn-primary btn-sm" href="download.html">Download</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="page-head">
+        <div class="container prose">
+          <h1>Privacy policy</h1>
+          <p class="meta-line">Last updated: 26 November 2026 · Covers the Stream VOD Manager desktop application and this website</p>
+          <div class="note">
+            <strong>The short version:</strong> Stream VOD Manager is a program that runs on your own Windows PC. There
+            is no Stream VOD Manager account, no cloud storage of your videos, and no analytics or tracking in the app.
+            Login tokens stay on your machine, encrypted with Windows. Data only leaves your PC when you publish a clip
+            to a platform you connected.
+          </div>
+        </div>
+      </section>
+
+      <section class="section tight">
+        <div class="container prose">
+          <h2 id="who">1. Who is responsible</h2>
+          <p>
+            Stream VOD Manager ("the app", "we") is an independent desktop application distributed through this
+            website. For privacy questions write to
+            <a href="mailto:support@dazookrew.online">support@dazookrew.online</a>.
+          </p>
+
+          <h2 id="data">2. What the app processes, and why</h2>
+          <p>The app only handles data that is needed to turn your own stream markers into clips and publish them:</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Source</th>
+                  <th scope="col">Data</th>
+                  <th scope="col">Purpose</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Twitch (after you connect)</td>
+                  <td>OAuth token, your channel name and id, list of your past broadcasts, the stream markers on them</td>
+                  <td>Show your markers and cut clips from your own VODs</td>
+                </tr>
+                <tr>
+                  <td>Your PC</td>
+                  <td>The video file you export, its path, the clips you keep</td>
+                  <td>Cutting and rendering locally with yt-dlp and ffmpeg</td>
+                </tr>
+                <tr>
+                  <td>YouTube, TikTok, Instagram (only if you connect them)</td>
+                  <td>OAuth token, account display name and avatar, ids and links of the posts the app created, and their view/like/comment/share counts</td>
+                  <td>Publishing the clips you choose and showing per-post statistics</td>
+                </tr>
+                <tr>
+                  <td>catbox.moe (optional, Instagram only)</td>
+                  <td>The clip file</td>
+                  <td>Instagram can only publish from a public HTTPS link. This upload happens only if you switch it on for an Instagram post; you can paste your own link instead</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 id="storage">3. Where it is stored</h2>
+          <ul>
+            <li>Settings, cached broadcast lists, post records and tokens are stored in <code>%APPDATA%\Stream VOD Manager</code> on your PC.</li>
+            <li>Access and refresh tokens are encrypted with Windows DPAPI, bound to your Windows user profile.</li>
+            <li>Temporary download and render files live under the same folder and are deleted after each export.</li>
+            <li>Finished clips are written to the folder you chose in Settings (by default <code>%USERPROFILE%\Videos\Stream VOD Manager</code>).</li>
+          </ul>
+          <p>We never receive a copy of any of this. There is no server component that stores your data.</p>
+
+          <h2 id="transfers">4. What leaves your computer</h2>
+          <ul>
+            <li><strong>To the platform you publish to:</strong> the video file and the caption/settings you entered, sent directly from your PC to that platform's API over HTTPS.</li>
+            <li><strong>To the platform's API for analytics:</strong> a request for the statistics of the posts the app created, made only when you press "Refresh metrics".</li>
+            <li><strong>To catbox.moe:</strong> the clip file, only if you enable Instagram hosting for a post.</li>
+            <li><strong>Nothing else.</strong> No telemetry, no crash reporting, no usage statistics, no advertising identifiers.</li>
+          </ul>
+
+          <h2 id="third-parties">5. Third-party services</h2>
+          <p>
+            When you connect an account or publish, the relevant platform processes your data under its own policy:
+            <a href="https://www.twitch.tv/p/en/legal/privacy-notice/" rel="noopener">Twitch</a>,
+            <a href="https://policies.google.com/privacy" rel="noopener">Google / YouTube</a>,
+            <a href="https://www.tiktok.com/legal/page/eea/privacy-policy/en" rel="noopener">TikTok</a>,
+            <a href="https://privacycenter.instagram.com/policy" rel="noopener">Meta / Instagram</a>, and — only if you
+            enable it — <a href="https://catbox.moe/legal.php" rel="noopener">catbox.moe</a>.
+          </p>
+
+          <h2 id="website">6. This website</h2>
+          <p>
+            This site is a set of static HTML files. It sets no cookies, runs no analytics, loads no third-party fonts
+            or scripts, and contains no advertising. The hosting provider may keep standard server logs (IP address,
+            user agent, requested URL) for security and operation; we do not combine or analyse them.
+          </p>
+
+          <h2 id="retention">7. Retention and deletion</h2>
+          <ul>
+            <li>Data stays on your PC until you delete it. Disconnecting an account in the app deletes that token immediately.</li>
+            <li>Removing a post record deletes the stored link and metrics for that post.</li>
+            <li>Uninstalling the app and deleting <code>%APPDATA%\Stream VOD Manager</code> removes everything the app stored.</li>
+            <li>Posts you published stay on the platform until you delete them there — the app cannot and will not delete platform content for you.</li>
+            <li>To revoke the app's access entirely, also remove it in each platform's security settings (for TikTok: Settings and privacy → Security and login → Manage app permissions).</li>
+          </ul>
+
+          <h2 id="rights">8. Your rights</h2>
+          <p>
+            Because the app keeps data on your own device, you can exercise access, correction and deletion directly:
+            everything is in the app's Settings screen and in the folder named above. If you have a question about data
+            protection, or a request that you cannot satisfy locally, contact
+            <a href="mailto:support@dazookrew.online">support@dazookrew.online</a> and we will answer within 30 days.
+          </p>
+
+          <h2 id="security">9. Security</h2>
+          <p>
+            Tokens are protected by Windows DPAPI (encrypted per Windows user), the app requests the minimum permission
+            scopes each platform offers, and app secrets stay in your local settings — they are never sent to us. The
+            only network endpoints the app calls are the official APIs of the platforms you configured, plus the
+            optional public host described above.
+          </p>
+
+          <h2 id="children">10. Children</h2>
+          <p>
+            The app is intended for adults who stream and publish to their own accounts. It is not directed to children
+            under 13, and publishing requires accounts that meet each platform's own age requirements.
+          </p>
+
+          <h2 id="changes">11. Changes to this policy</h2>
+          <p>
+            If the app's data handling changes, this page is updated and the date at the top changes. Material changes
+            are also noted in the app's release notes.
+          </p>
+
+          <h2 id="contact">12. Contact</h2>
+          <p>
+            Stream VOD Manager — <a href="mailto:support@dazookrew.online">support@dazookrew.online</a>. See also the
+            <a href="tiktok.html">TikTok integration page</a> for the TikTok-specific details.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-brand">
+            <a class="brand" href="index.html"><img src="assets/icon.png" alt="" width="30" height="30" /><strong>Stream VOD <span>Manager</span></strong></a>
+            <p>A desktop tool that turns Twitch stream markers into shorts and publishes them to YouTube, TikTok and Instagram Reels.</p>
+          </div>
+          <div class="footer-col">
+            <h4>Product</h4>
+            <ul>
+              <li><a href="index.html#features">Features</a></li>
+              <li><a href="index.html#how">How it works</a></li>
+              <li><a href="download.html">Download</a></li>
+              <li><a href="download.html#requirements">System requirements</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h4>Legal &amp; help</h4>
+            <ul>
+              <li><a href="tiktok.html">TikTok integration</a></li>
+              <li><a href="privacy.html">Privacy policy</a></li>
+              <li><a href="terms.html">Terms of service</a></li>
+              <li><a href="support.html">Support</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="footer-legal">
+          <span>© <span id="year">2026</span> Stream VOD Manager. All rights reserved.</span>
+          <span>Not affiliated with, endorsed by or sponsored by Twitch, TikTok, Meta or Google.</span>
+          <span><a href="mailto:support@dazookrew.online">support@dazookrew.online</a></span>
+        </div>
+      </div>
+    </footer>
+    <script>
+      document.getElementById('year').textContent = String(new Date().getFullYear())
+    </script>
+  </body>
+</html>

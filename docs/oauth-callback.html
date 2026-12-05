@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stream VOD Manager — sign-in callback</title>
+    <!--
+      Host this single file anywhere that serves HTTPS (GitHub Pages, Cloudflare Pages,
+      Netlify, Vercel, your own server) and use its URL as the OAuth redirect URI in
+      Meta / TikTok / Google, e.g. https://your-site.example/oauth-callback.html
+
+      It does two things:
+        1. hands ?code=…&state=… straight to the desktop app via streamvodmanager://
+        2. shows the same URL so you can copy it into the app if the app did not open
+
+      A plain visit (no query string) just shows a short explanation, which is what the
+      "deauthorize callback" field expects.
+    -->
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0a0c11;
+        --panel: #131722;
+        --line: #262d3d;
+        --text: #e8eaf0;
+        --muted: #8b93a8;
+        --accent: #a970ff;
+        --ok: #4ade80;
+        --bad: #f87171;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(900px 480px at 20% -10%, rgba(124, 58, 237, 0.18), transparent 70%), var(--bg);
+        color: var(--text);
+        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        padding: 24px;
+      }
+      main {
+        width: min(560px, 100%);
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 26px 26px 22px;
+        box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+      }
+      h1 { font-size: 19px; margin: 0 0 8px; }
+      p { margin: 0 0 12px; color: var(--muted); line-height: 1.55; font-size: 13.5px; }
+      .status { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+      .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px rgba(169, 112, 255, 0.7); }
+      .dot.ok { background: var(--ok); box-shadow: 0 0 12px rgba(74, 222, 128, 0.7); }
+      .dot.bad { background: var(--bad); box-shadow: 0 0 12px rgba(248, 113, 113, 0.7); }
+      .label { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+      .url {
+        display: block;
+        width: 100%;
+        background: #0e121a;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        color: #d7dcea;
+        font-family: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+        font-size: 11.5px;
+        line-height: 1.5;
+        padding: 10px 12px;
+        word-break: break-all;
+        resize: vertical;
+        min-height: 74px;
+        margin-bottom: 10px;
+      }
+      .row { display: flex; gap: 8px; flex-wrap: wrap; }
+      button, a.button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        border-radius: 9px;
+        border: 1px solid var(--line);
+        background: #1a1f2b;
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+        padding: 9px 14px;
+        cursor: pointer;
+        text-decoration: none;
+      }
+      button.primary, a.primary {
+        background: linear-gradient(140deg, #a970ff, #7c3aed);
+        border-color: transparent;
+        color: #fff;
+      }
+      button:hover, a.button:hover { filter: brightness(1.12); }
+      .note { margin-top: 16px; font-size: 12px; color: var(--muted); }
+      code { background: #0e121a; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-size: 11.5px; }
+      .hidden { display: none; }
+      .error { color: #fca5a5; }
+    </style>
+  </head>
+  <body>
+    <main id="card">
+      <h1>Stream VOD Manager</h1>
+      <div class="status">
+        <span class="dot" id="dot"></span>
+        <span id="status">Reading the sign-in result…</span>
+      </div>
+
+      <div id="result" class="hidden">
+        <p id="explain"></p>
+        <div class="label">If the app did not come to the front, copy this link into it</div>
+        <textarea class="url" id="url" readonly spellcheck="false"></textarea>
+        <div class="row">
+          <a class="button primary" id="open" href="#">Open Stream VOD Manager</a>
+          <button id="copy">Copy link</button>
+        </div>
+      </div>
+
+      <div id="idle" class="hidden">
+        <p>
+          This page is the OAuth callback for <strong>Stream VOD Manager</strong>. Nothing to do here — it only
+          does something when the platform redirects back with a <code>?code=</code> parameter.
+        </p>
+        <p>You can close this tab.</p>
+      </div>
+
+      <p class="note">
+        The link above contains a short-lived authorisation code. It is handed to the desktop app once and is
+        useless afterwards. You can close this tab either way.
+      </p>
+    </main>
+
+    <script>
+      ;(function () {
+        var params = new URLSearchParams(window.location.search)
+        var hash = new URLSearchParams((window.location.hash || '').replace(/^#/, ''))
+        var pick = function (key) {
+          return params.get(key) || hash.get(key) || ''
+        }
+
+        var code = pick('code')
+        var state = pick('state')
+        var error = pick('error')
+        var errorDescription = pick('error_description')
+        var platform = (pick('platform') || 'instagram').toLowerCase().replace(/[^a-z]/g, '')
+
+        var dot = document.getElementById('dot')
+        var status = document.getElementById('status')
+
+        if (!code && !error) {
+          status.textContent = 'This is the OAuth callback page.'
+          dot.classList.add('ok')
+          document.getElementById('idle').classList.remove('hidden')
+          return
+        }
+
+        var keep = new URLSearchParams()
+        if (code) keep.set('code', code)
+        if (state) keep.set('state', state)
+        if (error) keep.set('error', error)
+        if (errorDescription) keep.set('error_description', errorDescription)
+
+        var deepLink = 'streamvodmanager://oauth/' + (platform || 'instagram') + '?' + keep.toString()
+
+        document.getElementById('result').classList.remove('hidden')
+        var urlBox = document.getElementById('url')
+        urlBox.value = deepLink
+        var openButton = document.getElementById('open')
+        openButton.href = deepLink
+
+        if (error) {
+          dot.classList.add('bad')
+          status.textContent = 'The platform refused the sign-in'
+          document.getElementById('explain').textContent =
+            'Error: ' + error + (errorDescription ? ' — ' + errorDescription : '') + '. Start the connection again from Settings.'
+        } else {
+          dot.classList.add('ok')
+          status.textContent = 'Sign-in received'
+          document.getElementById('explain').textContent =
+            'Stream VOD Manager should open by itself and finish connecting. If Windows asks what to open the link with, pick Stream VOD Manager.'
+        }
+
+        openButton.addEventListener('click', function (event) {
+          event.preventDefault()
+          window.location.href = deepLink
+        })
+
+        document.getElementById('copy').addEventListener('click', function () {
+          urlBox.select()
+          var done = false
+          if (navigator.clipboard) {
+            navigator.clipboard.writeText(deepLink).then(function () { done = true }).catch(function () {})
+          }
+          try {
+            document.execCommand('copy')
+            done = true
+          } catch (_) {}
+          this.textContent = done ? 'Copied' : 'Press Ctrl+C'
+        })
+
+        // Try to hand it over immediately; browsers may require a click instead.
+        window.setTimeout(function () {
+          window.location.href = deepLink
+        }, 600)
+      })()
+    </script>
+  </body>
+</html>

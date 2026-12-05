@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TikTok integration — Stream VOD Manager</title>
+    <meta
+      name="description"
+      content="Exactly what Stream VOD Manager does with TikTok: which permissions it asks for, what it uploads, where the data lives, and how to revoke access or delete everything."
+    />
+    <meta name="theme-color" content="#0a0c11" />
+    <link rel="icon" href="assets/icon.png" type="image/png" />
+    <link rel="stylesheet" href="assets/style.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container">
+        <a class="brand" href="index.html">
+          <img src="assets/icon.png" alt="" width="30" height="30" />
+          <strong>Stream VOD <span>Manager</span></strong>
+        </a>
+        <nav class="nav" aria-label="Main">
+          <a href="index.html">Home</a>
+          <a href="index.html#features">Features</a>
+          <a href="tiktok.html" aria-current="page">TikTok integration</a>
+          <a href="support.html">Support</a>
+          <a class="btn btn-primary btn-sm" href="download.html">Download</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="page-head">
+        <div class="container">
+          <span class="eyebrow">For TikTok app review</span>
+          <h1>The TikTok integration, in detail</h1>
+          <p class="lead prose">
+            Stream VOD Manager is a Windows desktop application that turns a streamer's own Twitch stream markers into
+            short vertical clips and publishes them to the streamer's own TikTok account. This page describes every
+            point where the app touches TikTok.
+          </p>
+          <p class="meta-line">Last updated: 26 November 2026 · Applies to Stream VOD Manager 0.1 and later</p>
+          <ul class="toc">
+            <li><a href="#what">What the app is</a></li>
+            <li><a href="#login">Login &amp; permissions</a></li>
+            <li><a href="#posting">How posting works</a></li>
+            <li><a href="#analytics">Analytics</a></li>
+            <li><a href="#data">Where the data goes</a></li>
+            <li><a href="#never">What it never does</a></li>
+            <li><a href="#revoke">Revoking &amp; deleting</a></li>
+            <li><a href="#reviewers">Reviewer notes</a></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section tight" id="what">
+        <div class="container prose">
+          <h2>What the app is</h2>
+          <p>
+            A streamer finishes a broadcast. While live they pressed their usual stream marker whenever something worth
+            clipping happened. Stream VOD Manager reads those markers from Twitch, downloads only the seconds around
+            each marker, cuts and (optionally) renders a 9:16 version with ffmpeg on the streamer's own PC, and then
+            publishes the finished clip to the streamer's own accounts on YouTube Shorts, TikTok and Instagram Reels
+            from one composer.
+          </p>
+          <p>
+            It is a personal publishing tool, not a service: there is no Stream VOD Manager account, no cloud storage of
+            videos, and no multi-tenant backend. Everything runs on the user's machine and talks directly to the
+            platform APIs.
+          </p>
+        </div>
+      </section>
+
+      <section class="section tight" id="login">
+        <div class="container">
+          <div class="prose">
+            <h2>Login and permissions</h2>
+            <p>
+              The user creates their own TikTok developer app and pastes its <strong>Client key</strong> and
+              <strong>Client secret</strong> into the app's settings. The app then walks them through TikTok's Login Kit
+              (OAuth) authorisation page in their normal browser and receives the authorisation code on
+              <code>http://127.0.0.1:51235/callback</code> (the sandbox requirement) or on the user's own HTTPS callback
+              URL. The code is exchanged for an access token directly with TikTok; the token is stored encrypted with
+              Windows DPAPI in the user's profile folder on that PC.
+            </p>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Permission</th>
+                  <th scope="col">Why the app asks for it</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>user.info.basic</code></td>
+                  <td>Show which TikTok account is connected (avatar and display name) so the user posts to the right one.</td>
+                </tr>
+                <tr>
+                  <td><code>video.upload</code> / <code>video.publish</code></td>
+                  <td>Upload the one clip the user selected and create the post with the caption, privacy level, comment/duet/stitch settings and cover frame the user chose.</td>
+                </tr>
+                <tr>
+                  <td><code>video.list</code></td>
+                  <td>Read view, like, comment and share counts for the videos this app created, to display them in the app's analytics table.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="small muted" style="margin-top: 12px">
+            No other TikTok permission is requested. The app does not read direct messages, comments, followers or any
+            other account data.
+          </p>
+        </div>
+      </section>
+
+      <section class="section tight" id="posting">
+        <div class="container prose">
+          <h2>How posting works</h2>
+          <ol>
+            <li>The user picks a finished clip and the platforms to publish to. Platforms can be skipped; nothing is posted to a platform that is not explicitly enabled.</li>
+            <li>The user writes the caption and sets the TikTok options: who can watch, allow comments, allow duets, allow stitches, and the cover frame.</li>
+            <li>On <strong>Post</strong>, the app calls TikTok's Content Posting API to initialise the upload, uploads the video file in chunks straight from disk, and polls the publish status until TikTok reports the post as complete.</li>
+            <li>The app stores the returned post id and link locally, so the user can open the post or refresh its statistics later.</li>
+          </ol>
+          <p>
+            Every upload is a direct consequence of a click in the app. The app does not run in the background, has no
+            scheduler, and cannot post while the user is not using it.
+          </p>
+        </div>
+      </section>
+
+      <section class="section tight" id="analytics">
+        <div class="container prose">
+          <h2>Analytics</h2>
+          <p>
+            The analytics table shows views, likes, comments and shares for the posts the app created. Numbers are only
+            fetched when the user presses <strong>Refresh metrics</strong> — there is no polling, no background
+            collection and no history kept anywhere but in the local settings file on that PC.
+          </p>
+        </div>
+      </section>
+
+      <section class="section tight" id="data">
+        <div class="container prose">
+          <h2>Where the data goes</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Data</th>
+                  <th scope="col">Where it lives</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>TikTok access &amp; refresh token</td>
+                  <td>Encrypted with Windows DPAPI in the user's own Windows profile. Never sent anywhere except TikTok's API.</td>
+                </tr>
+                <tr>
+                  <td>The video file and caption</td>
+                  <td>Read from the user's disk and uploaded directly to TikTok, only when the user clicks Post.</td>
+                </tr>
+                <tr>
+                  <td>Post id, post link, metrics</td>
+                  <td>Stored locally so the user can revisit their own posts. Removable in one click.</td>
+                </tr>
+                <tr>
+                  <td>Anything else</td>
+                  <td>Nothing. There is no analytics service, no crash reporting and no tracking in the app.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="margin-top: 14px">
+            The app connects to TikTok's API endpoints directly from the user's computer. Stream VOD Manager does not
+            operate a server that receives, proxies or stores TikTok data.
+          </p>
+        </div>
+      </section>
+
+      <section class="section tight" id="never">
+        <div class="container prose">
+          <h2>What the app never does</h2>
+          <ul>
+            <li>It never posts, uploads or edits anything without the user pressing a button in the app.</li>
+            <li>It never scrapes TikTok, downloads other people's videos, or automates actions on the site.</li>
+            <li>It never posts on a schedule, in bulk, or on behalf of anyone but the signed-in user.</li>
+            <li>It never shares, sells or transfers TikTok data to third parties.</li>
+            <li>It never asks for permissions it does not use (see the table above).</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section tight" id="revoke">
+        <div class="container prose">
+          <h2>Revoking access and deleting data</h2>
+          <ol>
+            <li><strong>In the app:</strong> Settings → Publishing accounts → TikTok → <strong>Disconnect</strong>. This deletes the stored token and profile from the PC immediately.</li>
+            <li><strong>On TikTok:</strong> TikTok app → Profile → Menu → Settings and privacy → Security and login → Manage app permissions, and remove Stream VOD Manager. TikTok can also revoke tokens from the developer portal side.</li>
+            <li><strong>Post records:</strong> the Published posts table has a <strong>remove</strong> action per row; uninstalling the app and deleting <code>%APPDATA%\Stream VOD Manager</code> removes everything the app stored, including the encrypted tokens and settings.</li>
+          </ol>
+          <p>Deleting data inside the app never deletes the user's TikTok posts — those remain under the user's control in TikTok.</p>
+        </div>
+      </section>
+
+      <section class="section tight" id="demo">
+        <div class="container">
+          <div class="card" style="display: flex; gap: 24px; align-items: center; justify-content: space-between; flex-wrap: wrap">
+            <div>
+              <h3 style="margin-bottom: 6px">Watch the demo</h3>
+              <p class="small muted" style="margin: 0; max-width: 58ch">
+                A two-minute screen recording of the complete flow: TikTok consent and permissions, publishing a clip,
+                the post on the account, analytics from TikTok, and revoking access.
+              </p>
+            </div>
+            <!--
+              Replace the href below with your unlisted YouTube link before publishing.
+              Hosting the file yourself instead? Swap this button for a <video> element —
+              the snippet is in docs/demo-video.md.
+            -->
+            <a class="btn btn-primary" href="https://youtu.be/REPLACE-WITH-DEMO-VIDEO" rel="noopener">Watch the demo video</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="section tight" id="reviewers">
+        <div class="container">
+          <div class="callout">
+            <div>
+              <h3>Notes for the review team</h3>
+              <p>
+                The reviewer account needs to be part of a TikTok developer app configured for this tool, because the
+                app posts to the account that authorises it. We can provide a test TikTok account and the exact steps
+                to reproduce the flow in the video — ask at the address below and we will answer the same day.
+              </p>
+            </div>
+            <a class="btn btn-primary" href="mailto:support@dazookrew.online?subject=TikTok%20app%20review%20-%20demo%20and%20test%20account">Request demo access</a>
+          </div>
+          <p class="small muted" style="margin-top: 16px">
+            Prefer a live walkthrough? Ask for a demo call at
+            <a href="mailto:support@dazookrew.online?subject=TikTok%20app%20review%20-%20demo%20call">support@dazookrew.online</a>
+            — the same address answers review questions within one working day.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-brand">
+            <a class="brand" href="index.html"><img src="assets/icon.png" alt="" width="30" height="30" /><strong>Stream VOD <span>Manager</span></strong></a>
+            <p>A desktop tool that turns Twitch stream markers into shorts and publishes them to YouTube, TikTok and Instagram Reels.</p>
+          </div>
+          <div class="footer-col">
+            <h4>Product</h4>
+            <ul>
+              <li><a href="index.html#features">Features</a></li>
+              <li><a href="index.html#how">How it works</a></li>
+              <li><a href="download.html">Download</a></li>
+              <li><a href="download.html#requirements">System requirements</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h4>Legal &amp; help</h4>
+            <ul>
+              <li><a href="tiktok.html">TikTok integration</a></li>
+              <li><a href="privacy.html">Privacy policy</a></li>
+              <li><a href="terms.html">Terms of service</a></li>
+              <li><a href="support.html">Support</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="footer-legal">
+          <span>© <span id="year">2026</span> Stream VOD Manager. All rights reserved.</span>
+          <span>Not affiliated with, endorsed by or sponsored by Twitch, TikTok, Meta or Google.</span>
+          <span><a href="mailto:support@dazookrew.online">support@dazookrew.online</a></span>
+        </div>
+      </div>
+    </footer>
+    <script>
+      document.getElementById('year').textContent = String(new Date().getFullYear())
+    </script>
+  </body>
+</html>

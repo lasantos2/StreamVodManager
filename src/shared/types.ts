@@ -1,0 +1,342 @@
+/**
+ * Shared domain types. This file must stay type-only: the pure modules in
+ * `src/core` import it with `import type`, so Node can run them directly with
+ * type stripping (no runtime import of this file happens).
+ */
+
+export type Platform = 'twitch'
+
+export type Quality = 'best' | '1080' | '720'
+
+/** How the 9:16 render frames the source. */
+export type VerticalMode = 'blur' | 'crop' | 'top'
+
+export interface Vod {
+  id: string
+  userId: string
+  userLogin: string
+  userName: string
+  title: string
+  /** ISO timestamp of stream start. */
+  createdAt: string
+  durationSec: number
+  thumbnailUrl: string
+  url: string
+  viewCount: number
+  viewable: 'public' | 'private'
+  /** 'archive' for past broadcasts, 'highlight' for highlights. */
+  type: string
+  platform: Platform
+}
+
+export interface Marker {
+  id: string
+  videoId: string
+  /** Seconds from the start of the VOD. */
+  positionSec: number
+  description: string
+  createdAt: string | null
+  source: 'twitch' | 'manual'
+}
+
+export interface ClipSpec {
+  markerId: string
+  vodId: string
+  title: string
+  startSec: number
+  endSec: number
+}
+
+export type JobStatus =
+  | 'queued'
+  | 'downloading'
+  | 'cutting'
+  | 'rendering'
+  | 'done'
+  | 'failed'
+  | 'cancelled'
+
+export interface JobOutput {
+  path: string
+  kind: 'source' | 'vertical'
+  sizeBytes: number
+  durationSec: number
+  width: number
+  height: number
+  /** True when the 9:16 render came from the stream's own vertical feed. */
+  native?: boolean
+}
+
+export interface Job {
+  id: string
+  spec: ClipSpec
+  vodTitle: string
+  channel: string
+  vodUrl: string
+  quality: Quality
+  vertical: boolean
+  verticalMode: VerticalMode
+  keepSource: boolean
+  exactCuts: boolean
+  status: JobStatus
+  /** 0..100 */
+  progress: number
+  phase: string
+  outputs: JobOutput[]
+  error?: string
+  createdAt: string
+  startedAt?: string
+  finishedAt?: string
+}
+
+export interface User {
+  id: string
+  login: string
+  displayName: string
+  profileImageUrl: string
+}
+
+export interface AuthState {
+  status: 'disconnected' | 'pending' | 'connected' | 'expired'
+  user?: User
+  scopes: string[]
+  expiresAt?: number
+  /** Human readable detail, e.g. why the connection expired. */
+  message?: string
+}
+
+export interface DeviceFlow {
+  deviceCode: string
+  userCode: string
+  /** Twitch verification page the user has to open. */
+  verificationUri: string
+  expiresIn: number
+  interval: number
+}
+
+export interface Settings {
+  clientId: string
+  quality: Quality
+  outputDir: string
+  filenameTemplate: string
+  exactCuts: boolean
+  verticalMode: VerticalMode
+  defaultLeadSec: number
+  defaultTailSec: number
+  concurrency: number
+  cookieFile: string
+  ytDlpPath: string
+  ffmpegPath: string
+  keepSourceCut: boolean
+  /**
+   * When the VOD carries a vertical feed (portrait frame, or a centred portrait
+   * picture inside a landscape frame), render the 9:16 version from that
+   * instead of reframing the landscape picture.
+   */
+  preferNativeVertical: boolean
+  /** How Instagram gets a public HTTPS link for the clip. */
+  instagramHostMode: 'catbox' | 'manual'
+  /** Explicit consent for uploading clips to the public host. */
+  instagramCatboxOptIn: boolean
+  /** Default visibility preselected in the composer. */
+  defaultPrivacy: PublishPrivacy
+  /**
+   * Optional OAuth redirect URI overrides. Empty = the built-in loopback
+   * (http://127.0.0.1:<port>/callback). Platforms that insist on HTTPS
+   * (Instagram) need a tunnel or a hosted callback page instead.
+   */
+  youtubeRedirectUri: string
+  tiktokRedirectUri: string
+  instagramRedirectUri: string
+  /** Optional local endpoint (OAuth callback + Meta webhooks), reachable through a tunnel. */
+  localEndpointEnabled: boolean
+  /** Public HTTPS base of that endpoint, e.g. https://abc.trycloudflare.com (no trailing slash). */
+  publicBaseUrl: string
+  /** Secret Meta echoes back during webhook verification. */
+  webhookVerifyToken: string
+}
+
+export interface EndpointStatus {
+  running: boolean
+  port: number
+  publicBaseUrl: string
+  /** <publicBaseUrl>/callback — paste into Meta as the OAuth redirect URI. */
+  oauthUrl?: string
+  /** <publicBaseUrl>/webhook — paste into Meta as the webhook callback URL. */
+  webhookUrl?: string
+  verifyToken: string
+  error?: string
+}
+
+// ---------------------------------------------------------------------------
+// Publishing to YouTube / TikTok / Instagram
+// ---------------------------------------------------------------------------
+
+export type SocialPlatform = 'youtube' | 'tiktok' | 'instagram'
+
+export type PublishPrivacy = 'public' | 'unlisted' | 'private' | 'friends'
+
+export interface AccountState {
+  platform: SocialPlatform
+  /** Credentials (client id + secret) saved. */
+  configured: boolean
+  connected: boolean
+  clientId?: string
+  hasSecret: boolean
+  /** Instagram only: which login flow the credentials belong to. */
+  loginMode?: 'instagram' | 'facebook'
+  /** Instagram only: Facebook Login for Business configuration id. */
+  configId?: string
+  displayName?: string
+  accountId?: string
+  avatarUrl?: string
+  /** epoch ms when the access token expires, when known. */
+  expiresAt?: number
+  /** Platform caveat to show in the UI (e.g. private-only uploads). */
+  note?: string
+  error?: string
+}
+
+export interface ConnectStart {
+  platform: SocialPlatform
+  authUrl: string
+  redirectUri: string
+  port: number
+  /** False when the local callback listener could not start; use the paste fallback. */
+  listening: boolean
+}
+
+export interface PublishTargetInput {
+  platform: SocialPlatform
+  enabled: boolean
+  /** YouTube title (other platforms ignore it and use the caption). */
+  title: string
+  caption: string
+  privacy: PublishPrivacy
+  /** YouTube only. */
+  tags?: string[]
+  madeForKids?: boolean
+  /** YouTube + TikTok. */
+  disableComments?: boolean
+  /** TikTok only. */
+  disableDuet?: boolean
+  disableStitch?: boolean
+  coverTimeMs?: number
+  /** Instagram only. */
+  shareToFeed?: boolean
+  /** Instagram only: pin a specific public URL instead of uploading to the host. */
+  videoUrl?: string
+}
+
+export interface PublishRequest {
+  filePath: string
+  targets: PublishTargetInput[]
+}
+
+export type PublishStatus = 'queued' | 'uploading' | 'processing' | 'posted' | 'failed' | 'cancelled'
+
+export interface PublishJob {
+  id: string
+  platform: SocialPlatform
+  filePath: string
+  fileName: string
+  caption: string
+  /** Full composer section, kept so a retry needs no extra input. */
+  target: PublishTargetInput
+  status: PublishStatus
+  /** 0..100 */
+  progress: number
+  phase: string
+  postId?: string
+  postUrl?: string
+  error?: string
+  createdAt: string
+  finishedAt?: string
+}
+
+export interface PostMetrics {
+  views?: number
+  likes?: number
+  comments?: number
+  shares?: number
+  saves?: number
+}
+
+export interface PostRecord {
+  id: string
+  platform: SocialPlatform
+  postId: string
+  postUrl?: string
+  caption: string
+  fileName: string
+  filePath: string
+  publishedAt: string
+  thumbnailUrl?: string
+  metrics?: PostMetrics
+  metricsAt?: string
+  metricsError?: string
+}
+
+export interface MediaCheck {
+  width: number
+  height: number
+  durationSec: number
+  vertical: boolean
+  warnings: string[]
+}
+
+export interface PublishSource {
+  path: string
+  fileName: string
+  kind: 'source' | 'vertical'
+  width: number
+  height: number
+  durationSec: number
+  createdAt: string
+  vodTitle?: string
+}
+
+export interface ToolInfo {
+  path: string | null
+  version: string | null
+  ok: boolean
+  error?: string
+  /** Resolved from the app's own resources/bin folder. */
+  bundled: boolean
+}
+
+export interface ToolStatus {
+  ytDlp: ToolInfo
+  ffmpeg: ToolInfo
+  installing: boolean
+  installError?: string
+}
+
+export interface MediaInfo {
+  durationSec: number
+  width: number
+  height: number
+  videoCodec: string
+  audioCodec: string
+}
+
+export interface VodPage {
+  vods: Vod[]
+  cursor?: string
+}
+
+export interface MarkerPage {
+  markers: Marker[]
+  cursor?: string
+}
+
+/** OAuth token set as persisted on disk (encrypted when possible). */
+export interface StoredToken {
+  accessToken: string
+  refreshToken: string
+  /** epoch ms */
+  expiresAt: number
+  scopes: string[]
+  userId: string
+  login: string
+}

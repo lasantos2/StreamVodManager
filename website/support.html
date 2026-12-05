@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Support — Stream VOD Manager</title>
+    <meta name="description" content="Installation help, common questions and contact details for Stream VOD Manager." />
+    <meta name="theme-color" content="#0a0c11" />
+    <link rel="icon" href="assets/icon.png" type="image/png" />
+    <link rel="stylesheet" href="assets/style.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container">
+        <a class="brand" href="index.html">
+          <img src="assets/icon.png" alt="" width="30" height="30" />
+          <strong>Stream VOD <span>Manager</span></strong>
+        </a>
+        <nav class="nav" aria-label="Main">
+          <a href="index.html">Home</a>
+          <a href="index.html#features">Features</a>
+          <a href="tiktok.html">TikTok integration</a>
+          <a href="support.html" aria-current="page">Support</a>
+          <a class="btn btn-primary btn-sm" href="download.html">Download</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="page-head">
+        <div class="container prose">
+          <h1>Support</h1>
+          <p class="lead">Setup questions, platform quirks and how to reach a human.</p>
+        </div>
+      </section>
+
+      <section class="section tight">
+        <div class="container prose">
+          <h2>Frequently asked</h2>
+
+          <details class="faq">
+            <summary>Do I need a Twitch developer app?</summary>
+            <p>
+              Yes, once. Create an application at <a href="https://dev.twitch.tv/console/apps" rel="noopener">dev.twitch.tv/console/apps</a>
+              (redirect URL <code>http://localhost</code>, category "Application Integration"), copy its Client ID into
+              Settings → Twitch account and press Connect. No client secret is needed.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>Do I need developer apps for YouTube, TikTok and Instagram?</summary>
+            <p>
+              Only if you want to publish from the app. Each platform requires its own developer app, because the app
+              talks to their official APIs with your credentials. Settings → Publishing accounts walks you through it
+              and shows the exact redirect URI to register. Clipping works without any of this.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>Where are my clips saved?</summary>
+            <p>
+              By default in <code>%USERPROFILE%\Videos\Stream VOD Manager</code>. You can change the folder and the file
+              name pattern in Settings → Output.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>My past broadcast disappeared from Twitch. Why?</summary>
+            <p>
+              Twitch deletes past broadcasts after 14 days (60 days for Partners), and the stream markers go with them.
+              Export the clips you care about while the VOD still exists.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>TikTok says "Redirect Uri host should be {localhost}:{port} or {127.0.0.1}:{port}"</summary>
+            <p>
+              You are using the TikTok sandbox. It only accepts loopback redirects. Leave the app's TikTok OAuth redirect
+              URI empty — it then sends <code>http://127.0.0.1:51235/callback</code> — and register exactly that string in
+              the sandbox Login Kit settings. Use the IP form: TikTok's portal rejects the word <code>localhost</code>.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>My TikTok post was private / went to my inbox</summary>
+            <p>
+              Until a TikTok app passes TikTok's audit, TikTok only accepts private posts, so the app's posts land in
+              the creator's inbox. That is TikTok's rule, not a setting in the app. Public posting and the Display API
+              become available once the app is audited.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>Instagram says it needs a public HTTPS link</summary>
+            <p>
+              Instagram can only publish from a URL its servers can reach, so the app can upload the clip to
+              <code>catbox.moe</code> for that one post. The upload is opt-in in Settings → Instagram; you can also paste
+              your own public link per post.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>YouTube uploads stay private</summary>
+            <p>
+              Google restricts uploads from unverified Google Cloud projects to private videos. The app cannot change
+              that: request verification for the project (or use a verified one) if you need public uploads.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>Does the app upload my videos anywhere?</summary>
+            <p>
+              Only to the platform you press Post for, and (if you enable it) to catbox.moe for Instagram. Nothing else
+              leaves your computer — see the <a href="privacy.html">privacy policy</a>.
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>How do I remove all my data?</summary>
+            <p>
+              Disconnect the accounts in the app, uninstall Stream VOD Manager, then delete
+              <code>%APPDATA%\Stream VOD Manager</code>. To revoke access on the platform side, remove the app in its
+              security settings (TikTok: Settings and privacy → Security and login → Manage app permissions).
+            </p>
+          </details>
+
+          <details class="faq">
+            <summary>Does it run on macOS or Linux?</summary>
+            <p>No, the current build is for Windows 10 and 11 (x64).</p>
+          </details>
+        </div>
+      </section>
+
+      <section class="section tight">
+        <div class="container">
+          <div class="download-card">
+            <div>
+              <h2 style="margin-bottom: 8px">Contact support</h2>
+              <p class="muted" style="margin-bottom: 6px">
+                Email <a href="mailto:support@dazookrew.online">support@dazookrew.online</a>. Include:
+              </p>
+              <ul class="small muted" style="margin-bottom: 0">
+                <li>the app version (Settings → About) and your Windows version,</li>
+                <li>the exact error text, and a screenshot if you have one,</li>
+                <li>which platform you were working with and what you expected to happen.</li>
+              </ul>
+            </div>
+            <div class="note">
+              <strong>Review teams:</strong> we can provide a test account, a screen recording of the posting flow and
+              reproduction steps on request — same address, subject "TikTok app review".
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-brand">
+            <a class="brand" href="index.html"><img src="assets/icon.png" alt="" width="30" height="30" /><strong>Stream VOD <span>Manager</span></strong></a>
+            <p>A desktop tool that turns Twitch stream markers into shorts and publishes them to YouTube, TikTok and Instagram Reels.</p>
+          </div>
+          <div class="footer-col">
+            <h4>Product</h4>
+            <ul>
+              <li><a href="index.html#features">Features</a></li>
+              <li><a href="index.html#how">How it works</a></li>
+              <li><a href="download.html">Download</a></li>
+              <li><a href="download.html#requirements">System requirements</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h4>Legal &amp; help</h4>
+            <ul>
+              <li><a href="tiktok.html">TikTok integration</a></li>
+              <li><a href="privacy.html">Privacy policy</a></li>
+              <li><a href="terms.html">Terms of service</a></li>
+              <li><a href="support.html">Support</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="footer-legal">
+          <span>© <span id="year">2026</span> Stream VOD Manager. All rights reserved.</span>
+          <span>Not affiliated with, endorsed by or sponsored by Twitch, TikTok, Meta or Google.</span>
+          <span><a href="mailto:support@dazookrew.online">support@dazookrew.online</a></span>
+        </div>
+      </div>
+    </footer>
+    <script>
+      document.getElementById('year').textContent = String(new Date().getFullYear())
+    </script>
+  </body>
+</html>

@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stream VOD Manager — turn stream markers into shorts for YouTube, TikTok and Instagram</title>
+    <meta
+      name="description"
+      content="Stream VOD Manager is a Windows desktop app for streamers: it reads your Twitch stream markers, cuts each one into a short clip locally with yt-dlp and ffmpeg, and publishes the clips to YouTube Shorts, TikTok and Instagram Reels from one place — with per-post analytics."
+    />
+    <meta name="theme-color" content="#0a0c11" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Stream VOD Manager" />
+    <meta
+      property="og:description"
+      content="Turn the markers you drop while streaming into ready-to-post shorts. Cut locally, publish to YouTube Shorts, TikTok and Instagram Reels, track how each post performs."
+    />
+    <meta property="og:image" content="assets/screenshot-publish.png" />
+    <link rel="icon" href="assets/icon.png" type="image/png" />
+    <link rel="stylesheet" href="assets/style.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container">
+        <a class="brand" href="index.html">
+          <img src="assets/icon.png" alt="" width="30" height="30" />
+          <strong>Stream VOD <span>Manager</span></strong>
+        </a>
+        <nav class="nav" aria-label="Main">
+          <a href="index.html" aria-current="page">Home</a>
+          <a href="index.html#features">Features</a>
+          <a href="tiktok.html">TikTok integration</a>
+          <a href="support.html">Support</a>
+          <a class="btn btn-primary btn-sm" href="download.html">Download</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="container hero-grid">
+          <div>
+            <span class="eyebrow">Windows desktop app for streamers</span>
+            <h1>Turn your stream markers into <span>ready-to-post shorts</span></h1>
+            <p class="lead">
+              You already mark the good moments while you stream. Stream VOD Manager finds those markers on your past
+              broadcasts, cuts each one out of the VOD on your own PC, and publishes the result to YouTube Shorts,
+              TikTok and Instagram Reels from a single composer.
+            </p>
+            <div class="btn-row">
+              <a class="btn btn-primary" href="download.html">Download for Windows</a>
+              <a class="btn btn-ghost" href="#how">See how it works</a>
+            </div>
+            <p class="hero-note">
+              Free to run on your own machine · no account on our side · your clips never pass through a server we host
+            </p>
+          </div>
+          <figure class="shot">
+            <img
+              src="assets/screenshot-broadcasts.png"
+              width="1364"
+              height="861"
+              alt="Stream VOD Manager showing a past broadcast with its stream markers, editable clip in and out points, and an export button."
+            />
+            <figcaption>Pick a past broadcast, adjust the window around each marker, export.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section" id="features">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">What it does</span>
+            <h2>The whole shorts workflow for one streamer, in one window</h2>
+            <p class="lead">
+              No spreadsheets of timestamps, no scrubbing through a four-hour VOD, no uploading the same file to three
+              sites by hand.
+            </p>
+          </div>
+
+          <div class="grid-4">
+            <article class="card">
+              <div class="icon" aria-hidden="true">◍</div>
+              <h3>Reads your markers</h3>
+              <p>
+                Signs in with your own Twitch account and lists the stream markers you placed while live, together with
+                your past broadcasts.
+              </p>
+            </article>
+            <article class="card">
+              <div class="icon" aria-hidden="true">✂</div>
+              <h3>Cuts clips locally</h3>
+              <p>
+                Downloads only the seconds around a marker with yt-dlp and trims it with ffmpeg on your PC. Exact
+                in/out points, no re-upload of the whole VOD.
+              </p>
+            </article>
+            <article class="card">
+              <div class="icon" aria-hidden="true">▯</div>
+              <h3>Renders 9:16 shorts</h3>
+              <p>
+                Produces the vertical version next to the landscape cut, and uses the stream's own vertical feed when
+                the VOD already contains one.
+              </p>
+            </article>
+            <article class="card">
+              <div class="icon" aria-hidden="true">↗</div>
+              <h3>Publishes and measures</h3>
+              <p>
+                Posts the clip to YouTube Shorts, TikTok and Instagram Reels with the caption and options you choose,
+                then shows views, likes, comments and shares per post.
+              </p>
+            </article>
+          </div>
+
+          <ul class="platforms" aria-label="Supported platforms">
+            <li><strong>Twitch</strong> — past broadcasts &amp; markers</li>
+            <li><strong>YouTube Shorts</strong> — upload &amp; analytics</li>
+            <li><strong>TikTok</strong> — Content Posting API &amp; display analytics</li>
+            <li><strong>Instagram Reels</strong> — Reels publishing &amp; insights</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section tight" id="how">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">How it works</span>
+            <h2>Four steps, most of them already done while you stream</h2>
+          </div>
+          <ol class="steps">
+            <li>
+              <strong>Mark it live</strong>
+              <span>Use your usual stream marker (Stream Deck, dashboard or hotkey) whenever something worth clipping happens.</span>
+            </li>
+            <li>
+              <strong>Pick the broadcast</strong>
+              <span>Open the app, choose the past broadcast, and see every marker with an editable clip window around it.</span>
+            </li>
+            <li>
+              <strong>Cut and render</strong>
+              <span>Export the clips you want; the app downloads just those seconds and renders the 9:16 version.</span>
+            </li>
+            <li>
+              <strong>Post and check</strong>
+              <span>Choose the platforms, write one caption, publish, then watch the numbers come in.</span>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="container grid-2">
+          <figure class="shot">
+            <img
+              src="assets/screenshot-publish.png"
+              width="1364"
+              height="861"
+              alt="The publish tab: a chosen clip, one caption with per-platform character counters, and chips for YouTube, TikTok and Instagram where Instagram is skipped."
+            />
+            <figcaption>One composer, one caption — pick exactly which platforms get the post.</figcaption>
+          </figure>
+          <figure class="shot">
+            <img
+              src="assets/screenshot-posts.png"
+              width="1364"
+              height="861"
+              alt="Published posts table with views, likes, comments and shares per platform, a refresh button and links to each post."
+            />
+            <figcaption>Per-post metrics pulled from each platform on demand.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section tight">
+        <div class="container">
+          <div class="grid-2">
+            <div class="card">
+              <h3>Local-first by design</h3>
+              <p>
+                The app is a normal Windows program: video files, settings and login tokens stay on your computer.
+                There is no Stream VOD Manager account and no server of ours in the middle. Access tokens are encrypted
+                with Windows DPAPI, and uploads go straight from your PC to the platform you chose.
+              </p>
+            </div>
+            <div class="card">
+              <h3>You own the accounts</h3>
+              <p>
+                Publishing uses the official developer APIs of YouTube, TikTok and Instagram, configured with your own
+                app credentials. You can revoke access at any time in the app or in each platform's security settings.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section tight">
+        <div class="container">
+          <div class="callout">
+            <div>
+              <h3>Reviewing the TikTok integration?</h3>
+              <p>
+                There is a dedicated page that explains exactly what the app reads from TikTok, what it publishes, how
+                tokens are stored and how a user revokes access.
+              </p>
+            </div>
+            <div class="btn-row">
+              <a class="btn btn-primary" href="tiktok.html">TikTok integration details</a>
+              <a class="btn btn-ghost" href="tiktok.html#demo">Watch the demo</a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-brand">
+            <a class="brand" href="index.html"><img src="assets/icon.png" alt="" width="30" height="30" /><strong>Stream VOD <span>Manager</span></strong></a>
+            <p>
+              A desktop tool that turns Twitch stream markers into shorts and publishes them to YouTube, TikTok and
+              Instagram Reels. Made for streamers who would rather edit than upload.
+            </p>
+          </div>
+          <div class="footer-col">
+            <h4>Product</h4>
+            <ul>
+              <li><a href="index.html#features">Features</a></li>
+              <li><a href="index.html#how">How it works</a></li>
+              <li><a href="download.html">Download</a></li>
+              <li><a href="download.html#requirements">System requirements</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h4>Legal &amp; help</h4>
+            <ul>
+              <li><a href="tiktok.html">TikTok integration</a></li>
+              <li><a href="privacy.html">Privacy policy</a></li>
+              <li><a href="terms.html">Terms of service</a></li>
+              <li><a href="support.html">Support</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="footer-legal">
+          <span>© <span id="year">2026</span> Stream VOD Manager. All rights reserved.</span>
+          <span>Not affiliated with, endorsed by or sponsored by Twitch, TikTok, Meta or Google.</span>
+          <span><a href="mailto:support@dazookrew.online">support@dazookrew.online</a></span>
+        </div>
+      </div>
+    </footer>
+    <script>
+      document.getElementById('year').textContent = String(new Date().getFullYear())
+    </script>
+  </body>
+</html>

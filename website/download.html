@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Download — Stream VOD Manager</title>
+    <meta
+      name="description"
+      content="Download Stream VOD Manager for Windows 10/11: a desktop app that turns Twitch stream markers into shorts for YouTube, TikTok and Instagram Reels."
+    />
+    <meta name="theme-color" content="#0a0c11" />
+    <link rel="icon" href="assets/icon.png" type="image/png" />
+    <link rel="stylesheet" href="assets/style.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container">
+        <a class="brand" href="index.html">
+          <img src="assets/icon.png" alt="" width="30" height="30" />
+          <strong>Stream VOD <span>Manager</span></strong>
+        </a>
+        <nav class="nav" aria-label="Main">
+          <a href="index.html">Home</a>
+          <a href="index.html#features">Features</a>
+          <a href="tiktok.html">TikTok integration</a>
+          <a href="support.html">Support</a>
+          <a class="btn btn-primary btn-sm" href="download.html" aria-current="page">Download</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="page-head">
+        <div class="container">
+          <span class="eyebrow">Windows 10 / 11 · x64</span>
+          <h1>Download Stream VOD Manager</h1>
+          <p class="lead prose">
+            One installer, no account to create. The video tools it needs (yt-dlp, ffmpeg) are included, so it works
+            offline right after installation.
+          </p>
+        </div>
+      </section>
+
+      <section class="section tight">
+        <div class="container">
+          <!--
+            DOWNLOAD LINK: replace the href of the primary button below with your release URL before publishing.
+            Either a GitHub Releases page, or put the installer in website/downloads/ and point the button at
+            downloads/StreamVodManager-Setup.exe (relative link).
+          -->
+          <div class="download-card">
+            <div>
+              <h2 style="margin-bottom: 6px">Version 0.1.0</h2>
+              <p class="file">StreamVodManager-0.1.0-setup.exe · 235 MB · Windows x64</p>
+              <p class="small muted" style="margin-top: 10px">
+                SHA-256:
+                <span class="mono">0482f745dde6ad90e38c656c26ff21c20fba2edcb8a9cbca906213a3cc65e1ae</span>
+              </p>
+              <div class="btn-row" style="margin-top: 18px">
+                <a
+                  class="btn btn-primary"
+                  href="https://github.com/REPLACE-WITH-YOUR-ACCOUNT/stream-vod-manager/releases/latest"
+                  rel="noopener"
+                  >Download for Windows</a
+                >
+                <a class="btn btn-ghost" href="support.html">Installation help</a>
+              </div>
+            </div>
+            <div class="note">
+              <strong>Not code-signed.</strong> Windows SmartScreen may show “Unrecognised app” the first time. Choose
+              “More info” → “Run anyway”, or check the SHA-256 above before running the installer.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section tight" id="requirements">
+        <div class="container grid-2">
+          <div class="card">
+            <h3>System requirements</h3>
+            <ul>
+              <li>Windows 10 or Windows 11, 64-bit</li>
+              <li>About 800 MB of free disk space (app plus the bundled video tools)</li>
+              <li>An internet connection for Twitch VODs and for publishing</li>
+              <li>A Twitch account, to read your own past broadcasts and stream markers</li>
+              <li>Optional: your own developer apps for YouTube, TikTok and Instagram, if you want to publish from the app</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>What you need to set up</h3>
+            <ul>
+              <li><strong>Twitch Client ID</strong> — free, creates a login for reading your markers (~2 minutes).</li>
+              <li><strong>Publishing accounts</strong> — optional. Each platform requires its own developer app; the app explains the exact steps and redirect URLs.</li>
+              <li>Nothing else. Clips are cut on your PC and saved to your Videos folder.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section tight">
+        <div class="container prose">
+          <h2>Install in four steps</h2>
+          <ol>
+            <li>Run <code>StreamVodManager-0.1.0-setup.exe</code> and choose an install folder.</li>
+            <li>Start <strong>Stream VOD Manager</strong> from the Start menu or the desktop shortcut.</li>
+            <li>Open <strong>Settings → Twitch account</strong>, paste your Twitch Client ID and click <strong>Connect Twitch account</strong>. Approve the code on twitch.tv/activate.</li>
+            <li>Pick a past broadcast, adjust the clips around your markers and press <strong>Export</strong>. Finished files appear in <code>%USERPROFILE%\Videos\Stream VOD Manager</code>.</li>
+          </ol>
+          <h3>Publishing (optional)</h3>
+          <p>
+            Settings → Publishing accounts walks you through creating an app for YouTube, TikTok and/or Instagram, shows
+            the exact redirect URI to register, and connects the account. If you only want clips, skip this part — the
+            app works fully without it.
+          </p>
+          <h3>What is stored on your PC</h3>
+          <p>
+            Settings, cached broadcast lists and your post history live in <code>%APPDATA%\Stream VOD Manager</code>.
+            Login tokens are encrypted with Windows DPAPI. Uninstalling the app and deleting that folder removes
+            everything.
+          </p>
+          <div class="note warn">
+            Because the app downloads only the seconds around a marker, an export typically moves a few megabytes per
+            clip. Twitch removes past broadcasts after 14 days (60 for Partners), so export the clips you care about
+            before they expire.
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-brand">
+            <a class="brand" href="index.html"><img src="assets/icon.png" alt="" width="30" height="30" /><strong>Stream VOD <span>Manager</span></strong></a>
+            <p>A desktop tool that turns Twitch stream markers into shorts and publishes them to YouTube, TikTok and Instagram Reels.</p>
+          </div>
+          <div class="footer-col">
+            <h4>Product</h4>
+            <ul>
+              <li><a href="index.html#features">Features</a></li>
+              <li><a href="index.html#how">How it works</a></li>
+              <li><a href="download.html">Download</a></li>
+              <li><a href="download.html#requirements">System requirements</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h4>Legal &amp; help</h4>
+            <ul>
+              <li><a href="tiktok.html">TikTok integration</a></li>
+              <li><a href="privacy.html">Privacy policy</a></li>
+              <li><a href="terms.html">Terms of service</a></li>
+              <li><a href="support.html">Support</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="footer-legal">
+          <span>© <span id="year">2026</span> Stream VOD Manager. All rights reserved.</span>
+          <span>Not affiliated with, endorsed by or sponsored by Twitch, TikTok, Meta or Google.</span>
+          <span><a href="mailto:support@dazookrew.online">support@dazookrew.online</a></span>
+        </div>
+      </div>
+    </footer>
+    <script>
+      document.getElementById('year').textContent = String(new Date().getFullYear())
+    </script>
+  </body>
+</html>
