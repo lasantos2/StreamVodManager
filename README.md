@@ -100,19 +100,22 @@ Output files use the template in **Settings → Output**, default
 
 The **Publish** tab publishes a **batch** of clips from one broadcast:
 
-1. **Clips of a broadcast** — pick a past broadcast; every stream marker becomes one selectable clip (a marker
+1. **Where to post** — the platforms for this batch. Only accounts you have actually connected can be switched
+   on, and a platform that is switched off gets no job at all. Setting up **just YouTube** therefore means every
+   clip is published to YouTube only, with nothing else to configure.
+2. **Clips of a broadcast** — pick a past broadcast; every stream marker becomes one selectable clip (a marker
    means “the last 30 s were interesting”, so the clip ends at the marker). Tick the ones you want, or add a
    finished file with **Choose a file…**.
-2. **Defaults** — one caption, one YouTube title and one tag list for the whole batch; plus the platform chips
-   and each platform’s options (YouTube visibility / made for kids, TikTok privacy / comments / duets / stitches /
-   cover frame, Instagram share-to-feed).
-3. **Per clip overrides** — expand any clip and flip *caption*, *title* and/or *tags* to **Custom**; that field
+3. **Defaults** — one caption, one YouTube title and one tag list for the whole batch; each platform’s options
+   (YouTube visibility / made for kids, TikTok privacy / comments / duets / stitches / cover frame, Instagram
+   share-to-feed) live with its card in step 1.
+4. **Per clip overrides** — expand any clip and flip *caption*, *title* and/or *tags* to **Custom**; that field
    then belongs to that clip only, everything else keeps following the defaults. Overridden fields are tagged
    `title custom` in the row.
-4. **Publish** — each clip is exported once (9:16, via the clip queue) and uploaded to each enabled platform.
+5. **Publish** — each clip is exported once (9:16, via the clip queue) and uploaded to each selected platform.
    Uploads inside a batch never overlap and are spaced out; clips over a platform’s daily cap stay queued and
    continue after the quota resets (the app resumes them on its next launch).
-5. **Batches & log** — one card per batch with `published / failed / waiting` counts, a per-upload log (clip,
+6. **Batches & log** — one card per batch with `published / failed / waiting` counts, a per-upload log (clip,
    title, platform, status, tries, post link, error), **Verify**, **Export CSV**, **Retry failed** and
    **Cancel waiting**. A clip counts as published when the platform returned a post id; *Verify* re-queries the
    platform for every id in the batch and marks each one confirmed or missing.

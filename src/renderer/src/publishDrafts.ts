@@ -113,13 +113,22 @@ export function customFields(draft: ClipDraft): string[] {
 }
 
 /** Defaults + this clip's overrides, per platform, for the enabled platforms. */
-export function buildTargets(draft: ClipDraft, defaults: PublishDefaults, options: PlatformOptions): PublishTargetInput[] {
+/**
+ * Targets for one clip: only the platforms that are both switched on **and
+ * connected**. A user who set up nothing but YouTube gets a YouTube-only batch.
+ */
+export function buildTargets(
+  draft: ClipDraft,
+  defaults: PublishDefaults,
+  options: PlatformOptions,
+  activePlatforms: SocialPlatform[]
+): PublishTargetInput[] {
   const fields = resolveClipFields(
     { title: defaults.title, caption: defaults.caption, tags: parseTags(defaults.tags) },
     draft.overrides
   )
   const targets: PublishTargetInput[] = []
-  if (options.youtube.enabled) {
+  if (activePlatforms.includes('youtube') && options.youtube.enabled) {
     targets.push({
       platform: 'youtube',
       enabled: true,
@@ -130,7 +139,7 @@ export function buildTargets(draft: ClipDraft, defaults: PublishDefaults, option
       madeForKids: options.youtube.madeForKids
     })
   }
-  if (options.tiktok.enabled) {
+  if (activePlatforms.includes('tiktok') && options.tiktok.enabled) {
     targets.push({
       platform: 'tiktok',
       enabled: true,
@@ -143,7 +152,7 @@ export function buildTargets(draft: ClipDraft, defaults: PublishDefaults, option
       coverTimeMs: Math.max(0, Math.round(options.tiktok.coverSec * 1000))
     })
   }
-  if (options.instagram.enabled) {
+  if (activePlatforms.includes('instagram') && options.instagram.enabled) {
     targets.push({
       platform: 'instagram',
       enabled: true,

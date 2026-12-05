@@ -150,6 +150,11 @@ export async function attachHarness(win: BrowserWindow, deps: HarnessDeps): Prom
 
     if (mock) {
       await run(`document.querySelector('.publish-page')?.scrollTo({ top: 0 })`)
+      const posting = await run(`document.querySelectorAll('.platform-toggle.is-on').length`)
+      const offline = await run(
+        `[...document.querySelectorAll('.platform-toggle')].filter((chip) => /not connected/i.test(chip.textContent || '')).length`
+      )
+      console.log(`[harness] platform chips: ${posting} posting, ${offline} not connected`)
       await shot('04a-publish-platforms')
       await waitFor(`document.querySelectorAll('.clip-row-card').length >= 12`, 20_000)
       const clipCount = await run(`document.querySelectorAll('.clip-row-card').length`)
@@ -185,6 +190,7 @@ export async function attachHarness(win: BrowserWindow, deps: HarnessDeps): Prom
       await run(`document.querySelector('.batch-card')?.scrollIntoView({ block: 'center' })`)
       await sleep(600)
       console.log(`[harness] batch settled: ${settled}`)
+      console.log(`[harness] batch header: ${await run(`document.querySelector('.batch-title')?.innerText`)}`)
       console.log(`[harness] batch summary: ${await run(`document.querySelector('.batch-summary')?.innerText`)}`)
       const posted = await run(`[...document.querySelectorAll('.batch-log tbody tr')].filter((row) => /POSTED/i.test(row.innerText)).length`)
       const waiting = await run(`[...document.querySelectorAll('.batch-log tbody tr')].filter((row) => /RESUMING|CAP REACHED/i.test(row.innerText)).length`)

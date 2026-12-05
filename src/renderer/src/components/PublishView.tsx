@@ -112,7 +112,8 @@ export function PublishView(props: PublishViewProps): ReactNode {
   const selected = drafts.filter((draft) => draft.selected)
   const uploads = selected.length * activePlatforms.length
 
-  const targetsFor = (draft: ClipDraft): ReturnType<typeof buildTargets> => buildTargets(draft, defaults, options)
+  const targetsFor = (draft: ClipDraft): ReturnType<typeof buildTargets> =>
+    buildTargets(draft, defaults, options, activePlatforms)
 
   const issues = useMemo(() => {
     if (selected.length === 0) return ['Select at least one clip.']
