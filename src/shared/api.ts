@@ -1,5 +1,7 @@
 import type {
   AccountState,
+  ArchiveDefaults,
+  ArchiveRequest,
   EndpointStatus,
   AuthState,
   ClipSettings,
@@ -15,6 +17,7 @@ import type {
   PublishJob,
   PublishRequest,
   PublishSource,
+  VodArchiveJob,
   Settings,
   SocialPlatform,
   ToolStatus,
@@ -79,6 +82,15 @@ export const CH = {
   publishVerifyBatch: 'publish:verifyBatch',
   publishExportLog: 'publish:exportLog',
   publishCancelBatch: 'publish:cancelBatch',
+  archiveList: 'archive:list',
+  archiveDefaults: 'archive:defaults',
+  archiveEnqueue: 'archive:enqueue',
+  archiveCancel: 'archive:cancel',
+  archiveRetry: 'archive:retry',
+  archiveRemove: 'archive:remove',
+  archiveVerify: 'archive:verify',
+  archiveClearFinished: 'archive:clearFinished',
+
   publishDrafts: 'publish:drafts',
   publishSaveDraft: 'publish:saveDraft',
   publishClearDraft: 'publish:clearDraft',
@@ -98,7 +110,8 @@ export const CH = {
   evToast: 'event:toast',
   evAccounts: 'event:accounts',
   evPublishJob: 'event:publishJob',
-  evPosts: 'event:posts'
+  evPosts: 'event:posts',
+  evVodJob: 'event:vodJob'
 } as const
 
 export type PollResult =
@@ -117,6 +130,7 @@ export interface Bootstrap {
   accounts: AccountState[]
   publishJobs: PublishJob[]
   publishBatches: PublishBatch[]
+  vodJobs: VodArchiveJob[]
   posts: PostRecord[]
   appVersion: string
   isMock: boolean
@@ -225,6 +239,17 @@ export interface AppApi {
     removePost(id: string): Promise<PostRecord[]>
   }
 
+  archive: {
+    list(): Promise<VodArchiveJob[]>
+    defaults(vodId: string): Promise<ArchiveDefaults>
+    enqueue(request: ArchiveRequest): Promise<VodArchiveJob[]>
+    cancel(id: string): Promise<void>
+    retry(id: string): Promise<void>
+    remove(id: string): Promise<VodArchiveJob[]>
+    verify(id: string): Promise<VodArchiveJob[]>
+    clearFinished(): Promise<VodArchiveJob[]>
+  }
+
   openExternal(url: string): Promise<void>
   openPath(path: string): Promise<string>
   showInFolder(path: string): Promise<void>
@@ -236,4 +261,5 @@ export interface AppApi {
   onAccounts(cb: (accounts: AccountState[]) => void): () => void
   onPublishJob(cb: (job: PublishJob) => void): () => void
   onPosts(cb: (posts: PostRecord[]) => void): () => void
+  onVodJob(cb: (job: VodArchiveJob) => void): () => void
 }

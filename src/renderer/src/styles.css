@@ -2345,3 +2345,103 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---- archive tab -------------------------------------------------------- */
+
+.text-error {
+  color: var(--danger, #f27474);
+  margin: 0;
+}
+
+.archive-quota {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-2, #9aa3b2);
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--bg-2);
+}
+
+.dot-indicator.warn {
+  background: var(--warn, #e0b341);
+}
+
+.archive-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+}
+
+.archive-pick {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  padding: 6px;
+  text-align: left;
+}
+
+.archive-pick:hover {
+  background: var(--bg-2);
+}
+
+.archive-pick.is-active {
+  border-color: var(--accent, #7c5cff);
+  background: var(--bg-2);
+}
+
+.archive-form {
+  gap: 12px;
+}
+
+.archive-jobs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.archive-job {
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--bg-2);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.archive-job-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.archive-status {
+  text-transform: capitalize;
+}
+
+.archive-status.is-posted {
+  color: #7ee0a3;
+  border-color: #2d6b48;
+}
+
+.archive-status.is-failed {
+  color: #f27474;
+  border-color: #6b2d2d;
+}
+
+.archive-status.is-downloading,
+.archive-status.is-uploading,
+.archive-status.is-processing,
+.archive-status.is-queued {
+  color: var(--text-2, #9aa3b2);
+}

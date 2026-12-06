@@ -146,6 +146,28 @@ export async function attachHarness(win: BrowserWindow, deps: HarnessDeps): Prom
       await shot('02-live-markers')
     }
 
+    if (mock && process.env.SVM_ARCHIVE === '1') {
+      // Archive tab: a whole broadcast, auto-filled details, mock download/upload.
+      await run(`document.querySelector('[data-view="archive"]').click()`)
+      await waitFor(`document.querySelector('.archive-form input')`, 15_000)
+      await sleep(500)
+      console.log(`[harness] archive title: ${await run(`document.querySelector('.archive-form input')?.value`)}`)
+      console.log(`[harness] archive description: ${await run(`document.querySelector('.archive-form textarea')?.value`)}`)
+      console.log(`[harness] archive quota: ${await run(`document.querySelector('.archive-quota')?.innerText`)}`)
+      await shot('13-archive-form')
+      await clickText('Archive this broadcast')
+      await sleep(320)
+      await run(`document.querySelector('.archive-job')?.scrollIntoView({ block: 'center' })`)
+      await shot('14-archive-progress')
+      const posted = await waitFor(`/is-posted/.test(document.querySelector('.archive-job')?.className || '')`, 45_000)
+      await sleep(400)
+      console.log(`[harness] archive posted: ${posted}`)
+      console.log(`[harness] archive job: ${await run(`document.querySelector('.archive-job')?.innerText`)}`)
+      await run(`document.querySelector('.archive-job')?.scrollIntoView({ block: 'center' })`)
+      await shot('15-archive-posted')
+      if (process.env.SVM_ONLY_ARCHIVE === '1') return
+    }
+
     if (checkDraft) {
       // Only verify that a saved clip edit comes back from disk.
       await run(`document.querySelector('[data-view="publish"]').click()`)

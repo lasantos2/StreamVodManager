@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import type { AuthState } from '@shared/types'
 import { Button } from './ui'
 
-export type View = 'vods' | 'publish' | 'queue' | 'settings'
+export type View = 'vods' | 'archive' | 'publish' | 'queue' | 'settings'
 
 interface TopBarProps {
   view: View
@@ -10,6 +10,7 @@ interface TopBarProps {
   auth: AuthState
   activeJobs: number
   activePublishes: number
+  activeArchives: number
   onConnect: () => void
   onOpenSettings: () => void
 }
@@ -33,6 +34,10 @@ export function TopBar(props: TopBarProps): ReactNode {
         <button type="button" data-view="publish" className={`tab ${view === 'publish' ? 'is-active' : ''}`} onClick={() => props.onChangeView('publish')}>
           Publish
           {props.activePublishes > 0 ? <span className="tab-badge">{props.activePublishes}</span> : null}
+        </button>
+        <button type="button" data-view="archive" className={`tab ${view === 'archive' ? 'is-active' : ''}`} onClick={() => props.onChangeView('archive')}>
+          Archive
+          {props.activeArchives > 0 ? <span className="tab-badge">{props.activeArchives}</span> : null}
         </button>
         <button type="button" data-view="queue" className={`tab ${view === 'queue' ? 'is-active' : ''}`} onClick={() => props.onChangeView('queue')}>
           Queue

@@ -14,10 +14,12 @@ import type {
   Settings,
   SocialPlatform,
   ToolStatus,
-  Vod
+  Vod,
+  VodArchiveJob
 } from '@shared/types'
 import { api, errorMessage } from './api'
 import { AddVodModal } from './components/AddVodModal'
+import { ArchiveView } from './components/ArchiveView'
 import { ConnectModal } from './components/ConnectModal'
 import { JobsView } from './components/JobsView'
 import { PublishView } from './components/PublishView'
@@ -69,6 +71,8 @@ export default function App(): ReactNode {
   const [publishJobs, setPublishJobs] = useState<PublishJob[]>([])
   const [posts, setPosts] = useState<PostRecord[]>([])
   const [publishBatches, setPublishBatches] = useState<PublishBatch[]>([])
+  const [vodJobs, setVodJobs] = useState<VodArchiveJob[]>([])
+  const [archiveVodId, setArchiveVodId] = useState<string | null>(null)
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const toastSeq = useRef(0)
   const loadedForUser = useRef<string | null>(null)
@@ -95,6 +99,7 @@ export default function App(): ReactNode {
         setPublishJobs(data.publishJobs)
         setPublishBatches(data.publishBatches)
         setPosts(data.posts)
+        setVodJobs(data.vodJobs)
         setSelectedVodId(data.vods[0]?.id ?? null)
         // Tool probing runs in the background in the main process; ask for the result.
         void api.tools
@@ -113,6 +118,7 @@ export default function App(): ReactNode {
     const offAccounts = api.onAccounts((list) => setAccounts(list))
     const offPublishJob = api.onPublishJob((job) => setPublishJobs((prev) => upsertPublishJobs(prev, [job])))
     const offPosts = api.onPosts((list) => setPosts(list))
+    const offVodJob = api.onVodJob((job) => setVodJobs((prev) => mergeBy(prev, [job])))
     return () => {
       alive = false
       offJob()
@@ -122,6 +128,7 @@ export default function App(): ReactNode {
       offAccounts()
       offPublishJob()
       offPosts()
+      offVodJob()
     }
   }, [pushToast])
 
@@ -203,6 +210,15 @@ export default function App(): ReactNode {
     try {
       const dir = await api.dialog.pickFolder(settings?.outputDir)
       if (dir) await saveSettings({ outputDir: dir })
+    } catch (err) {
+      pushToast('error', errorMessage(err))
+    }
+  }
+
+  const pickArchiveFolder = async (): Promise<void> => {
+    try {
+      const dir = await api.dialog.pickFolder(settings?.archiveDir || settings?.outputDir)
+      if (dir) await saveSettings({ archiveDir: dir })
     } catch (err) {
       pushToast('error', errorMessage(err))
     }
@@ -374,6 +390,7 @@ export default function App(): ReactNode {
         auth={auth}
         activeJobs={activeJobs}
         activePublishes={publishJobs.filter((job) => ['queued', 'uploading', 'processing'].includes(job.status)).length}
+        activeArchives={vodJobs.filter((job) => ['queued', 'downloading', 'uploading', 'processing'].includes(job.status)).length}
         onConnect={openConnect}
         onOpenSettings={() => setView('settings')}
       />
@@ -400,6 +417,10 @@ export default function App(): ReactNode {
                 vod={selectedVod}
                 settings={settings}
                 onExport={exportClips}
+                onArchive={() => {
+                  setArchiveVodId(selectedVod.id)
+                  setView('archive')
+                }}
                 pushToast={pushToast}
               />
             ) : (
@@ -421,6 +442,17 @@ export default function App(): ReactNode {
               />
             )}
           </VodsView>
+        ) : view === 'archive' ? (
+          <ArchiveView
+            vods={vods}
+            vodsBusy={vodsBusy}
+            jobs={vodJobs}
+            posts={posts}
+            accounts={accounts}
+            initialVodId={archiveVodId ?? selectedVodId}
+            onRefreshVods={() => void refreshVods()}
+            onOpenSettings={() => setView('settings')}
+          />
         ) : view === 'publish' ? (
           <PublishView
             settings={settings}
@@ -467,6 +499,7 @@ export default function App(): ReactNode {
             onInstallTools={installTools}
             onPickTool={pickTool}
             onPickFolder={pickFolder}
+            onPickArchiveFolder={pickArchiveFolder}
             onConnect={() => setConnectOpen(true)}
             onDisconnect={() => void disconnect()}
             accounts={accounts}

@@ -346,8 +346,15 @@ hr {
 
 .grid-4 {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* Five feature cards read best as 3 + 2 rather than a lonely last card. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
+}
+
+@media (min-width: 1280px) {
+  .grid-4 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
 }
 
 .card {

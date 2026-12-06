@@ -5,6 +5,8 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { CH } from '@shared/api'
 import type { Bootstrap, ClipExportRequest, PollResult } from '@shared/api'
 import type {
+  ArchiveDefaults,
+  ArchiveRequest,
   ClipSpec,
   Marker,
   ClipDraftInput,
@@ -16,7 +18,8 @@ import type {
   SocialPlatform,
   ToolInfo,
   ToolStatus,
-  Vod
+  Vod,
+  VodArchiveJob
 } from '@shared/types'
 import type { AuthManager } from './twitch/auth'
 import { HelixError, parseVodId } from './twitch/api'
@@ -27,6 +30,7 @@ import type { ToolService } from './toolService'
 import type { AccountsLike } from './publish/accounts'
 import type { EndpointService } from './endpoint'
 import type { Publisher } from './publish/publisher'
+import type { ArchiveService } from './archive'
 import { fetchVodInfo } from '@core/downloader.mts'
 import { normalizeRedirectUri } from '@core/publish/plans.mts'
 import { isMock, MockJobQueue, mockAuth, mockMarkers, mockVods } from './mock'
@@ -40,6 +44,7 @@ export interface IpcDeps {
   mockJobs: MockJobQueue | null
   accounts: AccountsLike
   publisher: Publisher
+  archive: ArchiveService
   endpoint: EndpointService
   getWindow: () => BrowserWindow | null
   defaultOutputDir: string
@@ -165,7 +170,7 @@ function sanitiseClip(raw: unknown): ClipDraftInput {
 }
 
 export function registerIpc(deps: IpcDeps): void {
-  const { store, auth, api, jobs, tools, mockJobs, accounts, publisher, endpoint, toast } = deps
+  const { store, auth, api, jobs, tools, mockJobs, accounts, publisher, archive, endpoint, toast } = deps
   const win = (): BrowserWindow | null => deps.getWindow()
 
   const on = <T>(channel: string, handler: (...args: unknown[]) => Promise<T>): void => {
@@ -202,6 +207,7 @@ export function registerIpc(deps: IpcDeps): void {
     accounts: accounts.list(),
     publishJobs: publisher.jobs(),
     publishBatches: publisher.batches().map((view) => view.batch),
+    vodJobs: archive.list(),
     posts: publisher.posts(),
     appVersion: app.getVersion(),
     isMock,
@@ -544,6 +550,51 @@ export function registerIpc(deps: IpcDeps): void {
     return publisher.removePost(id)
   })
 
+  // ---- archiving full broadcasts -----------------------------------------
+
+  on<VodArchiveJob[]>(CH.archiveList, async () => archive.list())
+
+  /** A broadcast from the saved list, or the mock fixtures used by the harness. */
+  const findVod = (vodId: string): Vod => {
+    const vod = isMock ? mockVods().find((entry) => entry.id === vodId) : store.getVod(vodId)
+    if (!vod) throw new Error('That broadcast is not in the list — refresh Broadcasts and try again.')
+    return vod
+  }
+
+  on<ArchiveDefaults>(CH.archiveDefaults, async (vodId) => {
+    if (typeof vodId !== 'string' || !vodId) throw new Error('Missing broadcast id')
+    return archive.defaults(findVod(vodId))
+  })
+
+  on<VodArchiveJob[]>(CH.archiveEnqueue, async (requestUntyped) => {
+    const request = requestUntyped as ArchiveRequest | undefined
+    if (!request || typeof request.vodId !== 'string') throw new Error('Missing broadcast id')
+    return archive.enqueue(request, findVod(request.vodId))
+  })
+
+  on<void>(CH.archiveCancel, async (id) => {
+    if (typeof id === 'string' && id) {
+      archive.cancel(id)
+      toast('info', 'Archive cancelled')
+    }
+  })
+
+  on<void>(CH.archiveRetry, async (id) => {
+    if (typeof id === 'string' && id) {
+      archive.retry(id)
+      toast('info', 'Archive queued again')
+    }
+  })
+
+  on<VodArchiveJob[]>(CH.archiveRemove, async (id) => (typeof id === 'string' ? archive.remove(id) : archive.list()))
+
+  on<VodArchiveJob[]>(CH.archiveVerify, async (id) => {
+    if (typeof id !== 'string' || !id) throw new Error('Missing archive id')
+    return archive.verify(id)
+  })
+
+  on<VodArchiveJob[]>(CH.archiveClearFinished, async () => archive.clearFinished())
+
   // ---- settings + dialogs ------------------------------------------------
 
   on(CH.settingsGet, async () => store.settings)
@@ -565,6 +616,7 @@ export function registerIpc(deps: IpcDeps): void {
     if (patch.defaultTailSec !== undefined) next.defaultTailSec = clampNumber(patch.defaultTailSec, 0, 1800, 0)
     if (patch.concurrency !== undefined) next.concurrency = clampNumber(patch.concurrency, 1, 4, 1)
     if (typeof patch.cookieFile === 'string') next.cookieFile = patch.cookieFile.trim()
+    if (typeof patch.archiveDir === 'string') next.archiveDir = patch.archiveDir.trim()
     if (typeof patch.ytDlpPath === 'string') next.ytDlpPath = patch.ytDlpPath.trim()
     if (typeof patch.ffmpegPath === 'string') next.ffmpegPath = patch.ffmpegPath.trim()
     for (const key of ['youtubeRedirectUri', 'tiktokRedirectUri', 'instagramRedirectUri'] as const) {

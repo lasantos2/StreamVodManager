@@ -33,6 +33,8 @@ export interface PublishInput {
   filePath: string
   fileName: string
   sizeBytes: number
+  /** 'video' posts the plain watch URL instead of a Shorts URL (archives). */
+  kind?: 'short' | 'video'
   target: PublishTargetInput
   /** Account display name, used to build post URLs where the API does not return one. */
   accountName?: string
@@ -43,6 +45,10 @@ export interface PublishInput {
 export interface PublishContext {
   onProgress: (percent: number, phase: string, status?: 'uploading' | 'processing') => void
   signal: AbortSignal
+  /** An upload session from an earlier run, so a long upload can be resumed. */
+  resume?: { url: string; bytesSent: number }
+  /** Reports the resumable session after each accepted chunk. */
+  onSession?: (session: { url: string; bytesSent: number }) => void
 }
 
 export interface VerifyResult {

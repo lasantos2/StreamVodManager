@@ -19,6 +19,7 @@ interface SettingsViewProps {
   onInstallTools: () => Promise<void>
   onPickTool: (kind: 'ytdlp' | 'ffmpeg') => Promise<void>
   onPickFolder: () => Promise<void>
+  onPickArchiveFolder: () => Promise<void>
   onConnect: () => void
   onDisconnect: () => void
   accounts: AccountState[]
@@ -184,6 +185,20 @@ export function SettingsView(props: SettingsViewProps): ReactNode {
               Change…
             </Button>
             <Button variant="ghost" onClick={() => void api.openPath(settings.outputDir)}>
+              Open
+            </Button>
+          </div>
+        </Field>
+        <Field
+          label="Archive folder"
+          hint="Full broadcasts are downloaded here while they upload to YouTube, then deleted — unless you ask to keep the file."
+        >
+          <div className="input-row">
+            <input className="input" value={settings.archiveDir || `${settings.outputDir}\Archive`} readOnly />
+            <Button variant="subtle" onClick={() => void props.onPickArchiveFolder()}>
+              Change…
+            </Button>
+            <Button variant="ghost" onClick={() => void api.openPath(settings.archiveDir || settings.outputDir)}>
               Open
             </Button>
           </div>

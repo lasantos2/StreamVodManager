@@ -3,6 +3,8 @@ import { CH } from '../shared/api'
 import type { AppApi, PollResult, Toast } from '../shared/api'
 import type {
   AccountState,
+  ArchiveDefaults,
+  ArchiveRequest,
   ClipSettings,
   AuthState,
   ConnectStart,
@@ -20,7 +22,8 @@ import type {
   Settings,
   SocialPlatform,
   ToolStatus,
-  Vod
+  Vod,
+  VodArchiveJob
 } from '../shared/types'
 
 const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>
@@ -121,6 +124,17 @@ const api: AppApi = {
     removePost: (id: string) => invoke<PostRecord[]>(CH.publishRemovePost, id)
   },
 
+  archive: {
+    list: () => invoke<VodArchiveJob[]>(CH.archiveList),
+    defaults: (vodId: string) => invoke<ArchiveDefaults>(CH.archiveDefaults, vodId),
+    enqueue: (request: ArchiveRequest) => invoke<VodArchiveJob[]>(CH.archiveEnqueue, request),
+    cancel: (id: string) => invoke<void>(CH.archiveCancel, id),
+    retry: (id: string) => invoke<void>(CH.archiveRetry, id),
+    remove: (id: string) => invoke<VodArchiveJob[]>(CH.archiveRemove, id),
+    verify: (id: string) => invoke<VodArchiveJob[]>(CH.archiveVerify, id),
+    clearFinished: () => invoke<VodArchiveJob[]>(CH.archiveClearFinished)
+  },
+
   openExternal: (url: string) => invoke<void>(CH.openExternal, url),
   openPath: (path: string) => invoke<string>(CH.openPath, path),
   showInFolder: (path: string) => invoke<void>(CH.showInFolder, path),
@@ -131,7 +145,8 @@ const api: AppApi = {
   onToast: (callback) => subscribe<Toast>(CH.evToast, callback),
   onAccounts: (callback) => subscribe<AccountState[]>(CH.evAccounts, callback),
   onPublishJob: (callback) => subscribe<PublishJob>(CH.evPublishJob, callback),
-  onPosts: (callback) => subscribe<PostRecord[]>(CH.evPosts, callback)
+  onPosts: (callback) => subscribe<PostRecord[]>(CH.evPosts, callback),
+  onVodJob: (callback) => subscribe<VodArchiveJob>(CH.evVodJob, callback)
 }
 
 contextBridge.exposeInMainWorld('api', api)

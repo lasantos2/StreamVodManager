@@ -140,6 +140,8 @@ export interface Settings {
   instagramCatboxOptIn: boolean
   /** Default visibility preselected in the composer. */
   defaultPrivacy: PublishPrivacy
+  /** Where full broadcasts are downloaded before they are uploaded. */
+  archiveDir: string
   /** Uploads allowed per platform per local day (YouTube's quota is the real limit). */
   youtubeDailyCap: number
   tiktokDailyCap: number
@@ -244,6 +246,8 @@ export interface PublishTargetInput {
   /** YouTube only. */
   tags?: string[]
   madeForKids?: boolean
+  /** YouTube category id (24 = Entertainment for clips, 20 = Gaming for archives). */
+  categoryId?: string
   /** YouTube + TikTok. */
   disableComments?: boolean
   /** TikTok only. */
@@ -382,6 +386,65 @@ export interface MediaCheck {
   durationSec: number
   vertical: boolean
   warnings: string[]
+}
+
+/** Whole-broadcast archival to YouTube. */
+export type ArchiveStatus = 'queued' | 'downloading' | 'uploading' | 'processing' | 'posted' | 'failed' | 'cancelled'
+
+export interface VodArchiveJob {
+  id: string
+  vodId: string
+  vodUrl: string
+  vodTitle: string
+  channel: string
+  createdAt: string
+  startedAt?: string
+  finishedAt?: string
+  status: ArchiveStatus
+  /** 0..100 across both stages (download 0-55, upload 55-100). */
+  progress: number
+  phase: string
+  title: string
+  description: string
+  tags: string[]
+  privacy: 'public' | 'unlisted' | 'private'
+  madeForKids: boolean
+  durationSec: number
+  downloadedBytes?: number
+  totalBytes?: number
+  /** Download target; kept while downloading and for a retry. */
+  filePath?: string
+  /** YouTube resumable session URL, so an upload can resume after a restart. */
+  uploadUrl?: string
+  bytesSent?: number
+  postId?: string
+  postUrl?: string
+  verified?: boolean
+  verifiedAt?: string
+  verifyNote?: string
+  error?: string
+  /** Set when a cap or pause pushed this job to a later time. */
+  deferredUntil?: string
+  /** Keep the downloaded file after a successful upload (default false). */
+  deleteFileAfterUpload?: boolean
+  updatedAt?: string
+}
+
+export interface ArchiveDefaults {
+  title: string
+  description: string
+  tags: string[]
+}
+
+export interface ArchiveRequest {
+  vodId: string
+  title: string
+  description: string
+  tags: string[]
+  privacy: 'public' | 'unlisted' | 'private'
+  madeForKids: boolean
+  /** Default true: the download is deleted once YouTube confirms the upload. */
+  deleteFileAfterUpload?: boolean
 }
 
 export interface PublishSource {

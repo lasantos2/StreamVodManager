@@ -13,6 +13,7 @@ Every clip can also be rendered as a 9:16 vertical "shorts" version in the same 
 - Sequential export queue with live progress, cancel and retry
 - Landscape cut and/or 1080×1920 shorts (blurred background, centre crop or top crop)
 - Multi-clip batches with per-clip window, title, description, tags and format — saved per marker
+- **Archive** tab: keep whole broadcasts on YouTube before Twitch deletes them, with resumable download and upload
 - Uses the VOD's own vertical feed when it has one (portrait stream, or a portrait picture pillarboxed in the frame)
 - Everything runs locally: the download only fetches the seconds around each marker
 
@@ -331,6 +332,33 @@ switching *Login method* to **Instagram login** is the cleaner path.
 **Verify your setup** before posting for real: Settings → Publishing accounts → **Test connection** (itcalls the profile endpoint), then post one clip as **private/unlisted**. If something is wrong, the
 platform's message is shown in the job row and as a toast.
 
+## Archiving whole broadcasts to YouTube
+
+Twitch only keeps VODs for a limited time. The **Archive** tab saves the full stream to your YouTube
+channel so the broadcast survives — no re-recording, no manual export.
+
+1. Open **Archive** (or press **Archive to YouTube** on a broadcast in the Broadcasts tab).
+2. Pick the broadcast, check the title, description, tags and visibility.
+3. **Archive this broadcast.** The app downloads the whole VOD, uploads it, and only then deletes the
+   local copy.
+
+- **Metadata is filled in for you**: title = stream title + date, description with channel, stream
+  date, duration and the original Twitch link, tags from the stream. Everything stays editable.
+- **Public by default**; switch to unlisted or private per broadcast.
+- **Delete after upload**: the download is removed once YouTube confirms the video and its id. Turn
+  *Keep the downloaded file* on to keep the MP4 in the archive folder instead.
+- **Resumable**: an interrupted download continues from the `.part` file (`yt-dlp --continue`), and an
+  interrupted upload continues from the byte YouTube already accepted. Retry after a failure, a crash
+  or a closed app picks up where it stopped.
+- **Same YouTube budget as clips**: archives share the 6-uploads-a-day cap and the 20 s spacing with
+  Shorts. When the cap is used up the archive waits for local midnight and starts on its own.
+- **Check it is still there** asks YouTube for the video and records the answer next to the job.
+
+Broadcasts longer than 12 hours are refused — that is YouTube's own limit. The archive folder lives in
+**Settings → Output → Archive folder** (default next to your clips, one subfolder per VOD).
+
+---
+
 ## Settings reference
 
 | Setting | Meaning |
@@ -338,6 +366,7 @@ platform's message is shown in the job row and as a toast.
 | Twitch Client ID | From your Twitch app; required for login |
 | Tools / yt-dlp, ffmpeg | Auto-detected from `resources/bin`, `%APPDATA%\Stream VOD Manager\bin`, or `PATH`. **Choose…** to point at your own copies, **Download tools** to fetch them |
 | Clips folder | Where finished MP4s go (default `%USERPROFILE%\Videos\Stream VOD Manager`) |
+| Archive folder | Where a full broadcast is downloaded while it uploads, then deleted (one folder per VOD) |
 | File name template | Tokens: `{channel} {date} {start} {desc} {vodid} {marker} {title}` |
 | Lead-in / tail | Default clip window around each marker: 30 s before it, 0 s after, so a marker becomes a 30 s clip ending at the marker. Raise the tail to include the reaction after it |
 | Download quality | `best`, `1080p max` or `720p max` (lower is much faster) |
@@ -393,6 +422,9 @@ SVM_USER_DATA=C:/tmp/svm-profile SVM_SELFTEST=https://www.twitch.tv/videos/<id> 
 ```
 
 PowerShell equivalent: `$env:SVM_MOCK=1; $env:SVM_SHOT='C:/tmp/shots'; ./node_modules/electron/dist/electron.exe .`
+
+`SVM_ARCHIVE=1 SVM_ONLY_ARCHIVE=1` runs just the Archive pass: pick a broadcast, archive it with the
+mock downloader, and screenshot the form, the progress card and the finished job.
 
 `SVM_MOCK_AUTH=off` renders the signed-out screens, and `SVM_USER_DATA` points the app at a throwaway
 profile so your real settings stay untouched.

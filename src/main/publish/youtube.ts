@@ -4,7 +4,8 @@
  */
 import type { PostMetrics, PostRecord } from '../../shared/types'
 import { buildAuthorizeUrl } from '../../core/publish/oauth.mts'
-import { YOUTUBE_UPLOAD_URL, youtubeInitBody, youtubeResumeOffset } from '../../core/publish/plans.mts'
+import { YOUTUBE_UPLOAD_URL, youtubeInitBody } from '../../core/publish/plans.mts'
+import { describeYouTubeError, planUploadChunks, resumeOffsetFromRange } from '../../core/publish/youtube-upload.mts'
 import type { PlatformAdapter, Profile, PublishContext, PublishInput, PublishResult, TokenSet, VerifyResult } from './adapters'
 import { bearer, describeBody, formBody, HttpError, requestJson } from './http.ts'
 import { putFileRange } from './upload.ts'
@@ -115,75 +116,128 @@ export const youtubeAdapter: PlatformAdapter = {
     }
   },
 
+  /**
+   * Resumable upload in 32 MB chunks. The session URL and the bytes accepted so
+   * far are reported through `ctx.onSession`, so a long archive upload can
+   * continue after an app restart (`ctx.resume`).
+   */
   async publish(_creds, token, input: PublishInput, ctx: PublishContext): Promise<PublishResult> {
-    const body = youtubeInitBody({
-      title: input.target.title,
-      caption: input.target.caption,
-      tags: input.target.tags,
-      privacy: input.target.privacy,
-      madeForKids: input.target.madeForKids
+    const totalBytes = Math.max(1, input.sizeBytes)
+    const finish = (videoId: string): PublishResult => ({
+      postId: videoId,
+      postUrl: input.kind === 'video' ? `https://youtu.be/${videoId}` : `https://youtube.com/shorts/${videoId}`,
+      thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/default.jpg`
     })
 
-    ctx.onProgress(2, 'creating the YouTube upload', 'uploading')
-    const init = await fetch(YOUTUBE_UPLOAD_URL, {
-      method: 'POST',
-      headers: {
-        ...bearer(token.accessToken),
-        'Content-Type': 'application/json; charset=UTF-8',
-        'X-Upload-Content-Length': String(input.sizeBytes),
-        'X-Upload-Content-Type': 'video/mp4'
-      },
-      body: JSON.stringify(body)
-    })
-    const initText = await init.text()
-    if (!init.ok) {
-      const detail = describeBody(safeJson(initText), initText)
-      if (init.status === 403 && /quota/i.test(detail)) {
-        throw new Error('The YouTube API quota for today is used up (a project gets ~6 uploads a day). Try again tomorrow or raise the quota in Google Cloud.')
+    const startSession = async (): Promise<string> => {
+      ctx.onProgress(1, 'creating the YouTube upload', 'uploading')
+      const body = youtubeInitBody({
+        title: input.target.title,
+        caption: input.target.caption,
+        tags: input.target.tags,
+        privacy: input.target.privacy,
+        madeForKids: input.target.madeForKids,
+        categoryId: input.target.categoryId
+      })
+      const init = await fetch(YOUTUBE_UPLOAD_URL, {
+        method: 'POST',
+        headers: {
+          ...bearer(token.accessToken),
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Length': String(totalBytes),
+          'X-Upload-Content-Type': 'video/mp4'
+        },
+        body: JSON.stringify(body)
+      })
+      const initText = await init.text()
+      if (!init.ok) {
+        throw new HttpError(init.status, describeYouTubeError(describeBody(safeJson(initText), initText)))
       }
-      throw new HttpError(init.status, detail)
+      const sessionUrl = init.headers.get('location')
+      if (!sessionUrl) throw new Error('YouTube did not return an upload session URL.')
+      ctx.onSession?.({ url: sessionUrl, bytesSent: 0 })
+      return sessionUrl
     }
-    const location = init.headers.get('location')
-    if (!location) throw new Error('YouTube did not return an upload session URL.')
 
+    let location = ''
     let offset = 0
-    for (let attempt = 0; attempt < 4; attempt += 1) {
+
+    if (ctx.resume?.url) {
+      const probe = await fetch(ctx.resume.url, {
+        method: 'PUT',
+        headers: { 'Content-Range': `bytes */${totalBytes}`, 'Content-Length': '0' },
+        signal: ctx.signal
+      })
+      if (probe.status === 308) {
+        offset = resumeOffsetFromRange(probe.headers.get('range'), totalBytes) ?? Math.min(ctx.resume.bytesSent, totalBytes)
+        location = ctx.resume.url
+        ctx.onProgress(5, `resuming the upload from ${(offset / 1024 / 1024).toFixed(0)} MB`, 'uploading')
+      } else if (probe.status >= 200 && probe.status < 300) {
+        const text = await probe.text().catch(() => '')
+        const video = text ? (safeJson(text) as { id?: string } | null) : null
+        if (video?.id) {
+          ctx.onProgress(100, 'published to YouTube', 'processing')
+          return finish(video.id)
+        }
+      } else if (probe.status === 401) {
+        throw new HttpError(401, 'YouTube rejected the login — connect the account again.')
+      }
+      // 404/410 (session expired) falls through to a fresh session below.
+    }
+
+    if (!location) {
+      location = await startSession()
+      offset = 0
+    }
+
+    const chunks = planUploadChunks(totalBytes)
+    let guard = 0
+    while (offset < totalBytes && guard < 10_000) {
+      guard += 1
+      const chunk = chunks.find((candidate) => candidate.end >= offset)
+      if (!chunk) break
+      const start = Math.max(offset, chunk.start)
+      const end = chunk.end
       const result = await putFileRange({
         url: location,
         filePath: input.filePath,
-        totalSize: input.sizeBytes,
-        start: offset,
+        totalSize: totalBytes,
+        start,
+        end,
         contentType: 'video/mp4',
-        headers: offset > 0 ? { 'Content-Range': `bytes ${offset}-${input.sizeBytes - 1}/${input.sizeBytes}` } : {},
+        headers: { 'Content-Range': `bytes ${start}-${end}/${totalBytes}` },
         signal: ctx.signal,
         onProgress: (sent) => {
-          const percent = Math.min(99, 5 + (sent / Math.max(1, input.sizeBytes - offset)) * 90)
-          ctx.onProgress(percent, `uploading to YouTube (${Math.round(percent)}%)`, 'uploading')
+          const total = start + sent
+          const percent = Math.min(99, 5 + (total / totalBytes) * 90)
+          ctx.onProgress(percent, `uploading to YouTube ${Math.round((total / totalBytes) * 100)}%`, 'uploading')
         }
       })
 
       if (result.status === 308) {
-        const resumeFrom = youtubeResumeOffset(result.headers.get('range'))
-        if (resumeFrom === null || resumeFrom <= offset) break
-        offset = resumeFrom
+        const next = resumeOffsetFromRange(result.headers.get('range'), totalBytes)
+        if (next === null || next <= offset) {
+          throw new Error('YouTube did not report how much it received — retry the upload.')
+        }
+        offset = next
+        ctx.onSession?.({ url: location, bytesSent: offset })
         continue
       }
       if (result.status < 200 || result.status >= 300) {
-        const detail = describeBody(result.json, result.text)
         if (result.status === 401) throw new HttpError(401, 'YouTube rejected the login — connect the account again.')
-        throw new HttpError(result.status, detail)
+        throw new HttpError(result.status, describeYouTubeError(describeBody(result.json, result.text)))
       }
 
-      const video = result.json as { id?: string } | null
-      if (!video?.id) throw new Error('YouTube finished the upload but returned no video id.')
-      ctx.onProgress(100, 'published to YouTube', 'processing')
-      return {
-        postId: video.id,
-        postUrl: `https://youtube.com/shorts/${video.id}`,
-        thumbnailUrl: `https://i.ytimg.com/vi/${video.id}/default.jpg`
+      offset = end + 1
+      ctx.onSession?.({ url: location, bytesSent: offset })
+      if (offset >= totalBytes) {
+        const video = result.json as { id?: string } | null
+        if (!video?.id) throw new Error('YouTube finished the upload but returned no video id.')
+        ctx.onProgress(100, 'published to YouTube', 'processing')
+        return finish(video.id)
       }
     }
-    throw new Error('The YouTube upload did not complete — try again.')
+    throw new Error('The YouTube upload did not complete — retry to resume it.')
   },
 
   /** Confirms the uploads still exist with GET /videos (1 quota unit per 50 ids). */

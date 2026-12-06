@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { safeStorage } from 'electron'
 import type {
   ClipSettings,
+  VodArchiveJob,
   Job,
   Marker,
   PostRecord,
@@ -29,6 +30,8 @@ export interface PersistedState {
   publishBatches: PublishBatch[]
   /** Per broadcast + marker clip edits (title, caption, tags, window, format). */
   clipSettings: ClipSettings[]
+  /** Whole-broadcast archives (download + YouTube upload). */
+  vodJobs: VodArchiveJob[]
   /** Per-platform ISO date until which uploads are paused after a quota error. */
   publishPauses: Partial<Record<SocialPlatform, string>>
 }
@@ -52,6 +55,7 @@ export function defaultSettings(defaultOutputDir: string): Settings {
     instagramHostMode: 'catbox',
     instagramCatboxOptIn: false,
     defaultPrivacy: 'public',
+    archiveDir: '',
     youtubeDailyCap: 6,
     tiktokDailyCap: 12,
     instagramDailyCap: 25,
@@ -103,6 +107,7 @@ export class Store {
       posts: [],
       publishBatches: [],
       clipSettings: [],
+      vodJobs: [],
       publishPauses: {}
     }
   }
@@ -125,6 +130,7 @@ export class Store {
       posts: [],
       publishBatches: [],
       clipSettings: [],
+      vodJobs: [],
       publishPauses: {}
     })
     if (!Array.isArray(this.state.vods)) this.state.vods = []
@@ -134,6 +140,7 @@ export class Store {
     if (!Array.isArray(this.state.posts)) this.state.posts = []
     if (!Array.isArray(this.state.publishBatches)) this.state.publishBatches = []
     if (!Array.isArray(this.state.clipSettings)) this.state.clipSettings = []
+    if (!Array.isArray(this.state.vodJobs)) this.state.vodJobs = []
     if (!this.state.publishPauses || typeof this.state.publishPauses !== 'object') this.state.publishPauses = {}
     // Anything that was mid-flight when the app closed can't keep running.
     for (const job of this.state.jobs) {
@@ -146,6 +153,13 @@ export class Store {
       if (['queued', 'exporting', 'uploading', 'processing'].includes(job.status)) {
         job.status = 'cancelled'
         job.phase = 'interrupted — the app was closed'
+      }
+    }
+    for (const job of this.state.vodJobs) {
+      if (['queued', 'downloading', 'uploading', 'processing'].includes(job.status)) {
+        job.status = 'failed'
+        job.phase = 'interrupted — the app was closed'
+        job.error = 'The app closed while this broadcast was downloading or uploading. Retry to resume where it stopped (the downloaded file is kept).'
       }
     }
   }
