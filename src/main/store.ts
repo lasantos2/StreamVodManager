@@ -7,7 +7,18 @@ import { readFile, rename, writeFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { safeStorage } from 'electron'
-import type { Job, Marker, PostRecord, PublishBatch, PublishJob, Settings, SocialPlatform, StoredToken, Vod } from '@shared/types'
+import type {
+  ClipSettings,
+  Job,
+  Marker,
+  PostRecord,
+  PublishBatch,
+  PublishJob,
+  Settings,
+  SocialPlatform,
+  StoredToken,
+  Vod
+} from '@shared/types'
 
 export interface PersistedState {
   vods: Vod[]
@@ -16,6 +27,8 @@ export interface PersistedState {
   publishJobs: PublishJob[]
   posts: PostRecord[]
   publishBatches: PublishBatch[]
+  /** Per broadcast + marker clip edits (title, caption, tags, window, format). */
+  clipSettings: ClipSettings[]
   /** Per-platform ISO date until which uploads are paused after a quota error. */
   publishPauses: Partial<Record<SocialPlatform, string>>
 }
@@ -82,7 +95,16 @@ export class Store {
     this.statePath = join(dir, 'state.json')
     this.tokenPath = join(dir, 'auth.json')
     this.settings = defaultSettings(defaultOutputDir)
-    this.state = { vods: [], manualMarkers: [], jobs: [], publishJobs: [], posts: [], publishBatches: [], publishPauses: {} }
+    this.state = {
+      vods: [],
+      manualMarkers: [],
+      jobs: [],
+      publishJobs: [],
+      posts: [],
+      publishBatches: [],
+      clipSettings: [],
+      publishPauses: {}
+    }
   }
 
   async init(defaultOutputDir: string): Promise<void> {
@@ -102,6 +124,7 @@ export class Store {
       publishJobs: [],
       posts: [],
       publishBatches: [],
+      clipSettings: [],
       publishPauses: {}
     })
     if (!Array.isArray(this.state.vods)) this.state.vods = []
@@ -110,6 +133,7 @@ export class Store {
     if (!Array.isArray(this.state.publishJobs)) this.state.publishJobs = []
     if (!Array.isArray(this.state.posts)) this.state.posts = []
     if (!Array.isArray(this.state.publishBatches)) this.state.publishBatches = []
+    if (!Array.isArray(this.state.clipSettings)) this.state.clipSettings = []
     if (!this.state.publishPauses || typeof this.state.publishPauses !== 'object') this.state.publishPauses = {}
     // Anything that was mid-flight when the app closed can't keep running.
     for (const job of this.state.jobs) {
@@ -211,5 +235,25 @@ export class Store {
 
   getVod(id: string): Vod | undefined {
     return this.state.vods.find((v) => v.id === id)
+  }
+
+  /** Saved clip edits for one broadcast. */
+  clipSettingsFor(vodId: string): ClipSettings[] {
+    return this.state.clipSettings.filter((item) => item.vodId === vodId)
+  }
+
+  /** Creates or replaces one clip's saved settings. */
+  upsertClipSettings(entry: ClipSettings): ClipSettings[] {
+    const now = new Date().toISOString()
+    const rest = this.state.clipSettings.filter((item) => item.key !== entry.key)
+    this.state.clipSettings = [{ ...entry, updatedAt: now }, ...rest].slice(0, 5000)
+    this.touch()
+    return this.clipSettingsFor(entry.vodId)
+  }
+
+  clearClipSettings(vodId: string, key: string): ClipSettings[] {
+    this.state.clipSettings = this.state.clipSettings.filter((item) => item.key !== key)
+    this.touch()
+    return this.clipSettingsFor(vodId)
   }
 }

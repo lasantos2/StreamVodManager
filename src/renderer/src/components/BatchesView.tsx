@@ -122,6 +122,7 @@ export function BatchesView(props: BatchesViewProps): ReactNode {
                           <th>Clip</th>
                           <th>Title / caption</th>
                           <th>Platform</th>
+                          <th>Variant</th>
                           <th>Status</th>
                           <th className="num">Tries</th>
                           <th>Finished</th>
@@ -151,6 +152,14 @@ export function BatchesView(props: BatchesViewProps): ReactNode {
                             </td>
                             <td>
                               <span className={`platform-badge platform-${job.platform}`}>{PLATFORM_LABEL[job.platform]}</span>
+                            </td>
+                            <td>
+                              <span className={`tag ${job.format === 'full' ? 'tag-warn' : ''}`}>
+                                {job.format === 'full' ? 'full' : 'short'}
+                              </span>
+                              <div className="muted xs" title={job.fileName}>
+                                {job.fileName.length > 22 ? `${job.fileName.slice(0, 21)}…` : job.fileName}
+                              </div>
                             </td>
                             <td>
                               <Pill tone={job.verified === false ? 'bad' : STATUS_TONE[job.status]}>

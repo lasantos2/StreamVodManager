@@ -12,8 +12,11 @@ import { stat, writeFile } from 'node:fs/promises'
 import type {
   BatchView,
   ClipDraftInput,
+  ClipFormat,
+  ClipFormatChoice,
   ClipSpec,
   Job,
+  JobOutput,
   MediaCheck,
   PublishBatch,
   PublishBatchRequest,
@@ -30,6 +33,7 @@ import { uploadToCatbox } from '@core/publish/catbox.mts'
 import { targetIssues } from '@core/publish/plans.mts'
 import { ACTIVE_PUBLISH_STATUSES, batchLogCsv, describeSummary, summariseJobs } from '@core/publish/batch.mts'
 import { DEFAULT_LIMITS, decideUpload, isQuotaError, nextQuotaReset, type LimitDecision, type PlatformLimit } from '@core/publish/limits.mts'
+import { clipFormatIssues, planUploads } from '@core/publish/clips.mts'
 import { probeMedia } from '@core/exporter.mts'
 import type { ToolPaths } from '@core/tools.mts'
 import type { Store } from '../store'
@@ -37,7 +41,7 @@ import type { AccountsLike } from './accounts'
 
 /** The slice of the clip queue the publisher uses. */
 export interface ClipExporter {
-  enqueueOne(spec: ClipSpec, opts: { vertical: boolean }): Job
+  enqueueOne(spec: ClipSpec, opts: { vertical: boolean; keepSource?: boolean }): Job
   waitForCompletion(jobId: string): Promise<Job>
   get(jobId: string): Job | undefined
 }
@@ -161,6 +165,9 @@ export class Publisher {
   private async assertClipUsable(clip: ClipDraftInput, index: number): Promise<void> {
     const label = clip.label || `clip ${index + 1}`
     if (!clip.clipSpec && !clip.filePath) throw new Error(`${label}: no video source (no marker window and no file).`)
+    const choice = clip.filePath ? 'full' : (clip.formats ?? 'shorts')
+    const formatIssues = clipFormatIssues(choice, clip.targets.map((target) => target.platform))
+    if (formatIssues.length > 0) throw new Error(`${label}: ${formatIssues[0]}`)
     if (clip.filePath && !this.deps.mock) {
       const info = await stat(clip.filePath).catch(() => null)
       if (!info?.isFile()) throw new Error(`${label}: the file no longer exists (${clip.filePath}).`)
@@ -186,13 +193,25 @@ export class Publisher {
     const createdAt = new Date().toISOString()
     const platforms = new Set<SocialPlatform>()
     let jobCount = 0
-    const planned: Array<{ clip: ClipDraftInput; clipIndex: number; targets: PublishTargetInput[] }> = []
+    const planned: Array<{
+      clip: ClipDraftInput
+      clipIndex: number
+      choice: ClipFormatChoice
+      uploads: Array<{ format: ClipFormat; target: PublishTargetInput }>
+    }> = []
     clips.forEach((clip, clipIndex) => {
       const targets = clip.targets.filter((target) => target.enabled !== false).map((target) => this.normaliseTarget(target))
       if (targets.length === 0) return
+      // A chosen file is published as it is; a marker clip follows its format choice.
+      const choice: ClipFormatChoice = clip.filePath ? 'full' : (clip.formats ?? 'shorts')
+      const byPlatform = new Map(targets.map((target) => [target.platform, target]))
+      const uploads = planUploads(choice, targets.map((target) => target.platform)).map((plan) => ({
+        format: plan.format,
+        target: byPlatform.get(plan.platform) as PublishTargetInput
+      }))
       for (const target of targets) platforms.add(target.platform)
-      jobCount += targets.length
-      planned.push({ clip, clipIndex, targets })
+      jobCount += uploads.length
+      planned.push({ clip, clipIndex, choice, uploads })
     })
     if (planned.length === 0) throw new Error('Select at least one platform for the selected clips.')
 
@@ -207,14 +226,14 @@ export class Publisher {
 
     const jobs: PublishJob[] = []
     for (const entry of planned) {
-      for (const target of entry.targets) {
+      for (const upload of entry.uploads) {
         const job: PublishJob = {
           id: randomUUID(),
-          platform: target.platform,
+          platform: upload.target.platform,
           filePath: entry.clip.filePath ?? '',
           fileName: entry.clip.filePath ? fileNameOf(entry.clip.filePath) : entry.clip.label,
-          caption: target.caption,
-          target,
+          caption: upload.target.caption,
+          target: upload.target,
           status: 'queued',
           progress: 0,
           phase: 'queued',
@@ -224,6 +243,8 @@ export class Publisher {
           clipIndex: entry.clipIndex,
           clipLabel: entry.clip.label,
           clipSpec: entry.clip.clipSpec,
+          format: upload.format,
+          clipFormats: entry.choice,
           attempts: 0
         }
         jobs.push(job)
@@ -474,42 +495,56 @@ export class Publisher {
     )
   }
 
-  private assignClipFile(job: PublishJob, path: string): void {
+  /** Assigns each variant's file to the jobs that asked for it. */
+  private assignClipFiles(job: PublishJob, outputs: JobOutput[]): void {
+    const vertical = outputs.find((output) => output.kind === 'vertical')
+    const source = outputs.find((output) => output.kind === 'source')
     for (const sibling of this.siblingJobs(job)) {
-      this.update(sibling, { filePath: path, fileName: fileNameOf(path), status: 'queued', phase: 'queued', progress: 30 })
-    }
-  }
-
-  private failClip(job: PublishJob, reason: string): void {
-    for (const sibling of this.siblingJobs(job)) {
+      const wantsShort = (sibling.format ?? 'shorts') === 'shorts'
+      const chosen = wantsShort ? (vertical ?? source) : (source ?? vertical)
+      if (!chosen) continue
       this.update(sibling, {
-        status: 'failed',
-        phase: 'clip export failed',
-        error: reason,
-        finishedAt: new Date().toISOString()
+        filePath: chosen.path,
+        fileName: fileNameOf(chosen.path),
+        status: 'queued',
+        phase: 'queued',
+        progress: 30
       })
     }
   }
 
+  /** Fake clip outputs for the mock flow. */
+  private mockClipOutputs(job: PublishJob): JobOutput[] {
+    const base = `C:\\Users\\you\\Videos\\StreamVODManager\\mock-clip-${(job.clipIndex ?? 0) + 1}`
+    const siblings = this.siblingJobs(job)
+    const outputs: JobOutput[] = []
+    if (siblings.some((sibling) => (sibling.format ?? 'shorts') === 'shorts')) {
+      outputs.push({ path: `${base}-short.mp4`, kind: 'vertical', sizeBytes: 18_000_000, durationSec: 30, width: 1080, height: 1920 })
+    }
+    if (siblings.some((sibling) => (sibling.format ?? 'shorts') === 'full')) {
+      outputs.push({ path: `${base}-full.mp4`, kind: 'source', sizeBytes: 24_000_000, durationSec: 30, width: 1920, height: 1080 })
+    }
+    return outputs
+  }
+
   /**
-   * Makes sure the clip has a file: finished files are used as-is, markers are
-   * exported once through the clip queue (9:16) and the path is shared with the
-   * batch's other platform jobs for the same clip.
+   * Makes sure the clip's jobs have their files: finished files are used as-is,
+   * and a marker clip is exported once — producing the 9:16 render, the
+   * landscape cut, or both, depending on what its jobs asked for.
    */
   private async ensureExported(job: PublishJob): Promise<boolean> {
+    const siblings = this.siblingJobs(job)
+
     if (job.filePath) {
       if (this.deps.mock) return true
       const info = await stat(job.filePath).catch(() => null)
       if (info?.isFile()) return true
-      this.failClip(job, `The clip file is missing (${job.filePath}).`)
-      return false
-    }
-
-    const siblings = this.siblingJobs(job)
-    const shared = siblings.find((sibling) => sibling.filePath)
-    if (shared?.filePath) {
-      this.assignClipFile(job, shared.filePath)
-      return true
+      if (!job.clipSpec) {
+        this.failClip(job, `The clip file is missing (${job.filePath}).`)
+        return false
+      }
+      // A previous export's file vanished: clear it and export again.
+      for (const sibling of siblings) this.update(sibling, { filePath: '' })
     }
 
     if (!job.clipSpec) {
@@ -517,29 +552,34 @@ export class Publisher {
       return false
     }
 
+    const needsShort = siblings.some((sibling) => (sibling.format ?? 'shorts') === 'shorts')
+    const needsFull = siblings.some((sibling) => (sibling.format ?? 'shorts') === 'full')
+
     for (const sibling of siblings) {
       this.update(sibling, { status: 'exporting', phase: 'exporting clip', progress: Math.max(sibling.progress, 2) })
     }
 
     if (this.deps.mock) {
       await sleepMs(250)
-      this.assignClipFile(job, `C:\\Users\\you\\Videos\\StreamVODManager\\mock-clip-${(job.clipIndex ?? 0) + 1}.mp4`)
+      this.assignClipFiles(job, this.mockClipOutputs(job))
       return true
     }
 
     try {
-      const clipJob = this.deps.clips.enqueueOne(job.clipSpec, { vertical: true })
+      const clipJob = this.deps.clips.enqueueOne(job.clipSpec, {
+        vertical: needsShort,
+        keepSource: needsFull
+      })
       const finished = await this.watchClipExport(clipJob.id, siblings)
       if (finished.status !== 'done') {
         this.failClip(job, finished.error ?? 'The clip export was interrupted.')
         return false
       }
-      const output = finished.outputs.find((item) => item.kind === 'vertical') ?? finished.outputs[0]
-      if (!output) {
+      if (finished.outputs.length === 0) {
         this.failClip(job, 'The clip export produced no file.')
         return false
       }
-      this.assignClipFile(job, output.path)
+      this.assignClipFiles(job, finished.outputs)
       return true
     } catch (err) {
       this.failClip(job, messageOf(err))
@@ -568,6 +608,20 @@ export class Publisher {
     Object.assign(job, patch)
     this.deps.emitJob(job)
     this.deps.store.touch()
+  }
+
+  /** Marks every job of this clip failed — an export problem, not an upload one. */
+  private failClip(job: PublishJob, reason: string): void {
+    for (const sibling of this.siblingJobs(job)) {
+      this.update(sibling, {
+        status: 'failed',
+        phase: 'clip export failed',
+        error: reason,
+        finishedAt: new Date().toISOString(),
+        deferredUntil: undefined
+      })
+    }
+    this.deps.toast('error', `Clip export failed: ${reason}`)
   }
 
   private fail(job: PublishJob, error: string): void {

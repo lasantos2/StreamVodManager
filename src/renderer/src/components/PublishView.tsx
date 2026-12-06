@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type {
   AccountState,
@@ -13,6 +13,7 @@ import type {
 } from '@shared/types'
 import { targetIssues } from '@core/publish/plans.mts'
 import { uploadsToday } from '@core/publish/limits.mts'
+import { applyNameTemplate, clipFormatIssues, formatTimecode, planUploads } from '@core/publish/clips.mts'
 import { errorMessage, api } from '../api'
 import { shortDuration } from '../format'
 import {
@@ -21,11 +22,13 @@ import {
   draftsFromMarkers,
   draftFromFile,
   estimateSeconds,
+  toDraftSettings,
   type ClipDraft,
   type PlatformOptions,
   type PublishDefaults
 } from '../publishDrafts'
 import { BatchesView } from './BatchesView'
+import type { BulkValues } from './BulkNaming'
 import { ClipSelection } from './ClipSelection'
 import { PlatformPicker } from './PlatformPicker'
 import { PublishPosts } from './PublishPosts'
@@ -69,6 +72,11 @@ export function PublishView(props: PublishViewProps): ReactNode {
   })
   const [publishing, setPublishing] = useState(false)
 
+  const draftsRef = useRef<ClipDraft[]>([])
+  draftsRef.current = drafts
+  const dirtyKeys = useRef(new Set<string>())
+  const saveTimer = useRef<number | null>(null)
+
   const accountFor = (platform: SocialPlatform): AccountState | undefined => accounts.find((account) => account.platform === platform)
   const connected = (platform: SocialPlatform): boolean => Boolean(accountFor(platform)?.connected)
 
@@ -77,6 +85,34 @@ export function PublishView(props: PublishViewProps): ReactNode {
     () => ALL_PLATFORMS.filter((platform) => connected(platform) && options[platform].enabled),
     [accounts, options]
   )
+
+  /** Writes every pending clip edit to disk (debounced while typing). */
+  const flushSaves = useCallback(async (): Promise<void> => {
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    const keys = [...dirtyKeys.current]
+    dirtyKeys.current.clear()
+    if (keys.length === 0) return
+    const toSave = draftsRef.current.filter((draft) => keys.includes(draft.key))
+    for (const draft of toSave) {
+      if (!draft.vodId) continue
+      await api.publish.saveDraft(toDraftSettings(draft)).catch(() => undefined)
+    }
+    setDrafts((prev) => prev.map((draft) => (keys.includes(draft.key) ? { ...draft, saved: true } : draft)))
+  }, [])
+
+  const scheduleSave = useCallback((): void => {
+    if (saveTimer.current) window.clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => void flushSaves(), 400)
+  }, [flushSaves])
+
+  useEffect(() => {
+    return () => {
+      void flushSaves()
+    }
+  }, [flushSaves])
 
   // Pick the newest broadcast once the list is available.
   useEffect(() => {
@@ -88,10 +124,10 @@ export function PublishView(props: PublishViewProps): ReactNode {
     async (id: string): Promise<void> => {
       setMarkersLoading(true)
       try {
-        const list = await api.markers.list(id)
+        const [list, saved] = await Promise.all([api.markers.list(id), api.publish.drafts(id)])
         setMarkers(list)
         const vod = vods.find((item) => item.id === id)
-        const built = draftsFromMarkers(list, vod, settings.defaultLeadSec, settings.defaultTailSec)
+        const built = draftsFromMarkers(list, vod, settings.defaultLeadSec, settings.defaultTailSec, saved)
         // Keep clips that were added as files; replace the marker clips.
         setDrafts((prev) => [...prev.filter((draft) => draft.filePath), ...built])
       } catch (err) {
@@ -109,16 +145,59 @@ export function PublishView(props: PublishViewProps): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vodId])
 
+  const updateDraft = (key: string, patch: Partial<ClipDraft>): void => {
+    setDrafts((prev) => prev.map((draft) => (draft.key === key ? { ...draft, ...patch, saved: false } : draft)))
+    dirtyKeys.current.add(key)
+    scheduleSave()
+  }
+
+  const applyBulk = (values: BulkValues): void => {
+    const chosen = draftsRef.current.filter((draft) => draft.selected)
+    if (chosen.length === 0) return
+    const byKey = new Map(chosen.map((draft, index) => [draft.key, index + 1]))
+    setDrafts((prev) =>
+      prev.map((draft) => {
+        const position = byKey.get(draft.key)
+        if (!position) return draft
+        const tokens = {
+          n: position,
+          time: formatTimecode(draft.markerPositionSec),
+          desc: draft.description ?? ''
+        }
+        const overrides = { ...draft.overrides }
+        if (values.baseTitle.trim() || values.suffix.trim()) {
+          const title = applyNameTemplate(`${values.baseTitle} ${values.suffix}`.trim(), tokens)
+          if (title) overrides.title = title
+        }
+        if (values.caption.trim()) overrides.caption = applyNameTemplate(values.caption, tokens)
+        if (values.tags.trim()) overrides.tags = values.tags
+        dirtyKeys.current.add(draft.key)
+        return { ...draft, overrides, saved: false }
+      })
+    )
+    scheduleSave()
+    props.pushToast('success', `Named ${chosen.length} clip${chosen.length === 1 ? '' : 's'}`)
+  }
+
   const selected = drafts.filter((draft) => draft.selected)
-  const uploads = selected.length * activePlatforms.length
+  const plans = useMemo(
+    () => selected.flatMap((draft) => planUploads(draft.formats, activePlatforms)),
+    [selected, activePlatforms]
+  )
+  const uploads = plans.length
+  const shortUploads = plans.filter((plan) => plan.format === 'shorts').length
+  const fullUploads = plans.filter((plan) => plan.format === 'full').length
 
   const targetsFor = (draft: ClipDraft): ReturnType<typeof buildTargets> =>
     buildTargets(draft, defaults, options, activePlatforms)
 
   const issues = useMemo(() => {
     if (selected.length === 0) return ['Select at least one clip.']
-    if (activePlatforms.length === 0) return ['Pick at least one platform in step 1 (Where to post).']
+    if (drafts.filter((draft) => draft.filePath).length === 0 && activePlatforms.length === 0) {
+      return ['Pick at least one platform in step 1 (Where to post).']
+    }
     for (const draft of selected) {
+      for (const issue of clipFormatIssues(draft.formats, activePlatforms)) return [`${draft.label}: ${issue}`]
       for (const target of targetsFor(draft)) {
         const found = targetIssues(target, true)
         if (found.length > 0) return [`${draft.label} · ${PLATFORM_LABEL[target.platform]}: ${found[0]}`]
@@ -133,25 +212,31 @@ export function PublishView(props: PublishViewProps): ReactNode {
   const quota = useMemo(() => {
     const now = new Date()
     const lines: string[] = []
-    if (activePlatforms.includes('youtube')) {
-      const cap = settings.youtubeDailyCap
-      const used = uploadsToday(props.posts, 'youtube', now)
-      const remaining = Math.max(0, cap - used)
-      if (selected.length > remaining) {
+    for (const platform of activePlatforms) {
+      const wanted = plans.filter((plan) => plan.platform === platform).length
+      const cap =
+        platform === 'youtube'
+          ? settings.youtubeDailyCap
+          : platform === 'tiktok'
+            ? settings.tiktokDailyCap
+            : settings.instagramDailyCap
+      const remaining = Math.max(0, cap - uploadsToday(props.posts, platform, now))
+      if (wanted > remaining) {
         lines.push(
-          `YouTube: ${remaining} of ${selected.length} can upload today (cap ${cap}/day) — the rest stay queued until 00:00.`
+          `${PLATFORM_LABEL[platform]}: ${remaining} of ${wanted} uploads fit today (cap ${cap}/day) — the rest wait for 00:00.`
         )
       }
     }
     return lines
-  }, [activePlatforms, selected.length, props.posts, settings.youtubeDailyCap])
+  }, [plans, activePlatforms, props.posts, settings])
 
-  const etaSeconds = estimateSeconds(selected, Math.max(1, activePlatforms.length))
+  const etaSeconds = estimateSeconds(uploads, selected.length)
 
   async function publish(): Promise<void> {
     if (issues.length > 0 || publishing) return
     setPublishing(true)
     try {
+      await flushSaves()
       const clips: ClipDraftInput[] = selected.map((draft) => ({
         key: draft.key,
         markerId: draft.markerId,
@@ -159,6 +244,7 @@ export function PublishView(props: PublishViewProps): ReactNode {
         label: draft.label,
         clipSpec: draft.clipSpec,
         filePath: draft.filePath,
+        formats: draft.filePath ? undefined : draft.formats,
         targets: targetsFor(draft)
       }))
       const vod = vods.find((item) => item.id === vodId)
@@ -188,37 +274,12 @@ export function PublishView(props: PublishViewProps): ReactNode {
     }
   }
 
-  const toggleDraft = (key: string, selectedNext: boolean): void => {
-    setDrafts((prev) => prev.map((draft) => (draft.key === key ? { ...draft, selected: selectedNext } : draft)))
-  }
-
-  const toggleAll = (selectedNext: boolean): void => {
-    setDrafts((prev) => prev.map((draft) => ({ ...draft, selected: selectedNext })))
-  }
-
-  const expandDraft = (key: string): void => {
-    setDrafts((prev) => prev.map((draft) => (draft.key === key ? { ...draft, expanded: !draft.expanded } : draft)))
-  }
-
-  const overrideDraft = (key: string, field: 'title' | 'caption' | 'tags', value: string | undefined): void => {
-    setDrafts((prev) =>
-      prev.map((draft) => {
-        if (draft.key !== key) return draft
-        const overrides = { ...draft.overrides }
-        if (value === undefined) delete overrides[field]
-        else overrides[field] = value
-        return { ...draft, overrides }
-      })
-    )
-  }
-
-  const now = Date.now()
   const running = jobs.filter(
     (job) =>
       ['queued', 'exporting', 'uploading', 'processing'].includes(job.status) &&
-      !(job.deferredUntil && new Date(job.deferredUntil).getTime() > now)
+      !(job.deferredUntil && new Date(job.deferredUntil).getTime() > Date.now())
   )
-  const waiting = jobs.filter((job) => job.status === 'queued' && job.deferredUntil && new Date(job.deferredUntil).getTime() > now)
+  const waiting = jobs.filter((job) => job.status === 'queued' && job.deferredUntil && new Date(job.deferredUntil).getTime() > Date.now())
   const batchPreviews = batches
     .map((batch) => ({ batch, jobs: jobs.filter((job) => job.batchId === batch.id) }))
     .filter((entry) => entry.jobs.length > 0)
@@ -229,8 +290,9 @@ export function PublishView(props: PublishViewProps): ReactNode {
         <div>
           <h1>Publish clips</h1>
           <p className="muted">
-            Every marker on a broadcast is a clip. Pick the ones to publish, set the defaults, override anything per
-            clip — the queue exports and uploads them one by one, within each platform's limits.
+            Every marker on a broadcast is a clip. Pick the ones to publish, set the defaults, then give any clip its own
+            window, title, description, tags and format — the queue exports and uploads them one by one, within each
+            platform's limits.
           </p>
         </div>
         <div className="row">
@@ -245,9 +307,7 @@ export function PublishView(props: PublishViewProps): ReactNode {
         settings={settings}
         options={options}
         posts={props.posts}
-        onChange={(platform, enabled) =>
-          setOptions((prev) => ({ ...prev, [platform]: { ...prev[platform], enabled } }))
-        }
+        onChange={(platform, enabled) => setOptions((prev) => ({ ...prev, [platform]: { ...prev[platform], enabled } }))}
         onOptions={setOptions}
         onOpenSettings={props.onOpenSettings}
       />
@@ -263,18 +323,21 @@ export function PublishView(props: PublishViewProps): ReactNode {
         drafts={drafts}
         defaults={defaults}
         settings={settings}
-        onToggle={toggleDraft}
-        onToggleAll={toggleAll}
-        onExpand={expandDraft}
-        onOverride={overrideDraft}
+        activePlatforms={activePlatforms}
+        onUpdate={updateDraft}
+        onToggleAll={(value) => setDrafts((prev) => prev.map((draft) => ({ ...draft, selected: value })))}
         onAddFile={() => void addFile()}
+        onApplyBulk={applyBulk}
       />
 
       <section className="card">
         <header className="card-head">
           <div>
             <h2>3 · Defaults for every clip</h2>
-            <p className="muted small">Clips use these values unless you ticked “custom” for that field on the clip. Platforms and their options are in step 1.</p>
+            <p className="muted small">
+              Clips use these values unless they have their own title, description or tags. Platforms and their options
+              are in step 1.
+            </p>
           </div>
         </header>
         <textarea
@@ -287,7 +350,10 @@ export function PublishView(props: PublishViewProps): ReactNode {
         />
         <div className="counters">
           {ALL_PLATFORMS.map((platform) => (
-            <span key={platform} className={`counter ${defaults.caption.length > (platform === 'youtube' ? 5000 : 2200) ? 'is-over' : ''}`}>
+            <span
+              key={platform}
+              className={`counter ${defaults.caption.length > (platform === 'youtube' ? 5000 : 2200) ? 'is-over' : ''}`}
+            >
               {PLATFORM_LABEL[platform]} {defaults.caption.length}/{platform === 'youtube' ? 5000 : 2200}
             </span>
           ))}
@@ -311,7 +377,6 @@ export function PublishView(props: PublishViewProps): ReactNode {
             />
           </Field>
         </div>
-
       </section>
 
       <div className="publish-bar">
@@ -322,8 +387,8 @@ export function PublishView(props: PublishViewProps): ReactNode {
             <div className="stack tight">
               <span className="muted small">
                 {selected.length} clip{selected.length === 1 ? '' : 's'} × {activePlatforms.length} platform
-                {activePlatforms.length === 1 ? '' : 's'} = <strong>{uploads} uploads</strong> · about{' '}
-                {shortDuration(etaSeconds)}
+                {activePlatforms.length === 1 ? '' : 's'} = <strong>{uploads} uploads</strong>
+                {fullUploads > 0 ? ` (${shortUploads} shorts + ${fullUploads} full)` : ''} · about {shortDuration(etaSeconds)}
               </span>
               {quota.map((line) => (
                 <span key={line} className="small text-warn">
@@ -356,6 +421,7 @@ export function PublishView(props: PublishViewProps): ReactNode {
             {running.slice(0, 6).map((job) => (
               <div key={job.id} className="publish-job is-active">
                 <span className={`platform-badge platform-${job.platform}`}>{PLATFORM_LABEL[job.platform]}</span>
+                {job.format === 'full' ? <span className="tag">full</span> : null}
                 <div className="publish-job-main">
                   <div className="publish-job-title">{job.clipLabel ?? job.fileName}</div>
                   <div className="muted small">{job.phase}</div>

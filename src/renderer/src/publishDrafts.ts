@@ -1,8 +1,17 @@
 /** Draft clips for the multi-clip publish composer. Pure helpers, no React. */
-import type { ClipSpec, Marker, PublishTargetInput, SocialPlatform, Vod } from '@shared/types'
+import type {
+  ClipFormatChoice,
+  ClipSettings,
+  ClipSpec,
+  Marker,
+  PublishTargetInput,
+  SocialPlatform,
+  Vod
+} from '@shared/types'
 import { defaultClipWindow } from './format'
 import { parseTags } from '@core/publish/plans.mts'
 import { resolveClipFields } from '@core/publish/batch.mts'
+import { normaliseClipWindow } from '@core/publish/clips.mts'
 
 export interface ClipOverrides {
   title?: string
@@ -16,6 +25,8 @@ export interface ClipDraft {
   markerId?: string
   vodId?: string
   label: string
+  /** Marker description, used by the {desc} naming token. */
+  description?: string
   /** Present for marker clips (exported on publish). */
   clipSpec?: ClipSpec
   /** Present for clips that already exist as files. */
@@ -23,9 +34,17 @@ export interface ClipDraft {
   startSec: number
   endSec: number
   durationSec: number
+  /** The marker's own window, for “reset”. */
+  markerStartSec: number
+  markerEndSec: number
+  markerPositionSec: number
+  vodDurationSec: number
+  formats: ClipFormatChoice
   selected: boolean
   expanded: boolean
   overrides: ClipOverrides
+  /** True once the clip has saved settings on disk. */
+  saved?: boolean
 }
 
 export interface PublishDefaults {
@@ -42,12 +61,11 @@ export interface PlatformOptions {
 
 export const ALL_PLATFORMS: SocialPlatform[] = ['youtube', 'tiktok', 'instagram']
 
-export function labelForMarker(marker: Marker, index: number): string {
-  const description = marker.description?.trim()
-  return `${formatHms(marker.positionSec)} — ${description || `Marker ${index + 1}`}`
+export function clipKey(vodId: string, markerId: string): string {
+  return `${vodId}:${markerId}`
 }
 
-function formatHms(seconds: number): string {
+export function formatHms(seconds: number): string {
   const secs = Math.max(0, Math.floor(seconds))
   const h = Math.floor(secs / 3600)
   const m = Math.floor((secs % 3600) / 60)
@@ -56,24 +74,50 @@ function formatHms(seconds: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`
 }
 
-/** One draft per marker of the selected broadcast (all selected to start with). */
+export function labelForMarker(marker: Marker, index: number): string {
+  const description = marker.description?.trim()
+  return `${formatHms(marker.positionSec)} — ${description || `Marker ${index + 1}`}`
+}
+
+/** Overrides that were saved for this clip (undefined = follow the defaults). */
+function overridesFrom(settings: ClipSettings | undefined): ClipOverrides {
+  if (!settings) return {}
+  const overrides: ClipOverrides = {}
+  if (settings.title !== undefined) overrides.title = settings.title
+  if (settings.caption !== undefined) overrides.caption = settings.caption
+  if (settings.tags !== undefined) overrides.tags = settings.tags
+  return overrides
+}
+
+/** One draft per marker of the selected broadcast, with saved edits applied. */
 export function draftsFromMarkers(
   markers: Marker[],
   vod: Vod | undefined,
   leadSec: number,
-  tailSec: number
+  tailSec: number,
+  saved: ClipSettings[] = []
 ): ClipDraft[] {
+  const vodId = vod?.id ?? ''
   const duration = vod?.durationSec ?? 0
+  const byKey = new Map(saved.map((entry) => [entry.key, entry]))
+
   return markers.map((marker, index) => {
-    const window = defaultClipWindow(marker.positionSec, leadSec, tailSec, duration)
+    const markerWindow = defaultClipWindow(marker.positionSec, leadSec, tailSec, duration)
+    const stored = byKey.get(clipKey(vodId, marker.id))
+    const window = normaliseClipWindow(
+      stored?.startSec ?? markerWindow.startSec,
+      stored?.endSec ?? markerWindow.endSec,
+      duration
+    )
     return {
       key: marker.id,
       markerId: marker.id,
-      vodId: vod?.id,
+      vodId,
       label: labelForMarker(marker, index),
+      description: marker.description?.trim() || '',
       clipSpec: {
         markerId: marker.id,
-        vodId: vod?.id ?? '',
+        vodId,
         title: marker.description?.trim() || `marker ${formatHms(marker.positionSec)}`,
         startSec: window.startSec,
         endSec: window.endSec
@@ -81,25 +125,49 @@ export function draftsFromMarkers(
       startSec: window.startSec,
       endSec: window.endSec,
       durationSec: Math.max(1, window.endSec - window.startSec),
+      markerStartSec: markerWindow.startSec,
+      markerEndSec: markerWindow.endSec,
+      markerPositionSec: marker.positionSec,
+      vodDurationSec: duration,
+      formats: stored?.formats ?? 'shorts',
       selected: true,
       expanded: false,
-      overrides: {}
+      overrides: overridesFrom(stored),
+      saved: Boolean(stored)
     }
   })
 }
 
 export function draftFromFile(filePath: string, check: { durationSec: number; width: number; height: number }): ClipDraft {
   const fileName = filePath.split(/[\\/]/).pop() ?? filePath
+  const duration = Math.max(1, Math.round(check.durationSec) || 1)
   return {
     key: filePath,
     label: fileName,
     filePath,
     startSec: 0,
-    endSec: Math.round(check.durationSec) || 1,
-    durationSec: Math.max(1, Math.round(check.durationSec) || 1),
+    endSec: duration,
+    durationSec: duration,
+    markerStartSec: 0,
+    markerEndSec: duration,
+    markerPositionSec: 0,
+    vodDurationSec: duration,
+    formats: 'full',
     selected: true,
     expanded: false,
     overrides: {}
+  }
+}
+
+/** Applies a hand-edited window to a draft, clamped to the VOD. */
+export function withWindow(draft: ClipDraft, startSec: number, endSec: number): ClipDraft {
+  const window = normaliseClipWindow(startSec, endSec, draft.vodDurationSec)
+  return {
+    ...draft,
+    startSec: window.startSec,
+    endSec: window.endSec,
+    durationSec: Math.max(1, window.endSec - window.startSec),
+    clipSpec: draft.clipSpec ? { ...draft.clipSpec, startSec: window.startSec, endSec: window.endSec } : draft.clipSpec
   }
 }
 
@@ -112,11 +180,29 @@ export function customFields(draft: ClipDraft): string[] {
   return fields
 }
 
-/** Defaults + this clip's overrides, per platform, for the enabled platforms. */
-/**
- * Targets for one clip: only the platforms that are both switched on **and
- * connected**. A user who set up nothing but YouTube gets a YouTube-only batch.
- */
+/** True when the window was changed from what the marker produced. */
+export function windowChanged(draft: ClipDraft): boolean {
+  return draft.startSec !== draft.markerStartSec || draft.endSec !== draft.markerEndSec
+}
+
+/** The persisted shape for this clip. Windows are only stored when edited. */
+export function toDraftSettings(draft: ClipDraft): ClipSettings {
+  return {
+    key: draft.vodId ? clipKey(draft.vodId, draft.markerId ?? draft.filePath ?? draft.key) : draft.key,
+    vodId: draft.vodId ?? '',
+    markerId: draft.markerId,
+    filePath: draft.filePath,
+    title: draft.overrides.title,
+    caption: draft.overrides.caption,
+    tags: draft.overrides.tags,
+    startSec: windowChanged(draft) ? draft.startSec : undefined,
+    endSec: windowChanged(draft) ? draft.endSec : undefined,
+    formats: draft.formats,
+    updatedAt: new Date().toISOString()
+  }
+}
+
+/** Defaults + this clip's overrides, per platform, for the active platforms. */
 export function buildTargets(
   draft: ClipDraft,
   defaults: PublishDefaults,
@@ -167,7 +253,7 @@ export function buildTargets(
 }
 
 /** Rough wall-clock estimate for the review bar (mirrors core/publish/batch). */
-export function estimateSeconds(clips: ClipDraft[], jobsPerClip: number): number {
+export function estimateSeconds(uploads: number, clips: number): number {
   const perPlatformGap = 25 // average of YouTube 20 s / TikTok+Instagram 60 s
-  return clips.length * 45 + clips.length * jobsPerClip * 45 + Math.max(0, clips.length - 1) * perPlatformGap
+  return clips * 45 + uploads * 45 + Math.max(0, clips - 1) * perPlatformGap
 }

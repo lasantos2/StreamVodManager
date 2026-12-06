@@ -16,13 +16,21 @@ import {
   type PostLike
 } from '../src/core/publish/limits.mts'
 import {
+  applyNameTemplate,
+  clipFormatIssues,
+  formatsOf,
+  formatTimecode,
+  normaliseClipWindow,
+  planUploads
+} from '../src/core/publish/clips.mts'
+import {
   batchLogCsv,
   describeSummary,
   estimateBatchSeconds,
   resolveClipFields,
   summariseJobs
 } from '../src/core/publish/batch.mts'
-import type { PublishBatch, PublishJob } from '../src/shared/types.ts'
+import type { PublishBatch, PublishJob, SocialPlatform } from '../src/shared/types.ts'
 
 let checks = 0
 function check(condition: unknown, message: string): void {
@@ -217,6 +225,63 @@ function job(overrides: Partial<PublishJob> = {}): PublishJob {
   check(csv.includes('"quota exceeded, try later"'), 'error text with a comma is quoted')
   check(csv.includes('https://youtu.be/p1'), 'post link included')
   check(csv.includes(',yes,'), 'verification flag included')
+}
+
+// ---------------------------------------------------------------------------
+// clip formats, windows and name templates
+// ---------------------------------------------------------------------------
+equal(formatsOf('shorts'), ['shorts'], 'a short is one upload')
+equal(formatsOf('full'), ['full'], 'a full video is one upload')
+equal(formatsOf('both'), ['shorts', 'full'], 'both means a short then the full video')
+
+const allPlatforms: SocialPlatform[] = ['youtube', 'tiktok', 'instagram']
+equal(planUploads('shorts', allPlatforms).length, 3, 'shorts go to every platform')
+equal(
+  planUploads('full', allPlatforms).map((upload) => upload.platform),
+  ['youtube', 'tiktok'],
+  'the full landscape video never goes to Instagram'
+)
+equal(planUploads('both', allPlatforms).length, 5, 'both = 2 uploads per platform minus full x Instagram')
+equal(
+  planUploads('both', allPlatforms).filter((upload) => upload.format === 'full').length,
+  2,
+  'both still skips the full variant on Instagram'
+)
+equal(planUploads('shorts', []).length, 0, 'no platform means no uploads')
+
+check(clipFormatIssues('full', allPlatforms).length === 1, 'full + Instagram is a blocking issue')
+check(/Instagram/i.test(clipFormatIssues('full', allPlatforms)[0] ?? ''), 'the issue names Instagram')
+equal(clipFormatIssues('full', ['youtube', 'tiktok']).length, 0, 'full is fine for YouTube and TikTok')
+equal(clipFormatIssues('both', allPlatforms).length, 0, 'both works with Instagram (it takes the short)')
+equal(clipFormatIssues('shorts', allPlatforms).length, 0, 'shorts are always fine')
+
+equal(formatTimecode(770), '12:50', 'timecode under an hour')
+equal(formatTimecode(3725), '1:02:05', 'timecode with hours')
+equal(formatTimecode(45), '0:45', 'timecode pads seconds')
+equal(
+  applyNameTemplate('Base #{n} - {time}', { n: 3, time: '12:50', desc: 'clutch' }),
+  'Base #3 - 12:50',
+  'number and time tokens expand'
+)
+equal(
+  applyNameTemplate('{desc} / {time}', { n: 1, time: '0:30', desc: 'Balls near me 3' }),
+  'Balls near me 3 / 0:30',
+  'the description token expands'
+)
+equal(applyNameTemplate('{nope} {n}', { n: 2, time: '0:01', desc: '' }), '{nope} 2', 'unknown tokens are left alone')
+equal(applyNameTemplate('  spaced   out  ', { n: 1, time: '', desc: '' }), 'spaced out', 'spaces are tidied')
+equal(applyNameTemplate('', { n: 1, time: '', desc: '' }), '', 'an empty template stays empty')
+
+{
+  const fixed = normaliseClipWindow(30, 10, 3600)
+  equal(fixed, { startSec: 30, endSec: 35 }, 'an inverted window becomes the minimum five seconds')
+  const extended = normaliseClipWindow(100, 102, 3600)
+  equal(extended.endSec - extended.startSec, 5, 'windows shorter than five seconds are widened')
+  const clamped = normaliseClipWindow(-10, 9999, 300)
+  equal(clamped.startSec >= 0 && clamped.endSec <= 300, true, 'the window stays inside the VOD')
+  const atEnd = normaliseClipWindow(298, 299, 300)
+  equal(atEnd.endSec, 300, 'a window at the end of the VOD clamps to its duration')
+  check(atEnd.endSec > atEnd.startSec, 'the window keeps a positive length')
 }
 
 console.log(`\nAll ${checks} batch checks passed.`)

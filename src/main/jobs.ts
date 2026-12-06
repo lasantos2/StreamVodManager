@@ -41,7 +41,7 @@ export class JobQueue {
   }
 
   /** Enqueues a single clip and returns it (used by the publish batch exporter). */
-  enqueueOne(spec: ClipSpec, opts: { vertical: boolean }): Job {
+  enqueueOne(spec: ClipSpec, opts: { vertical: boolean; keepSource?: boolean }): Job {
     const [job] = this.enqueue([spec], opts)
     if (!job) throw new Error('Could not queue the clip export')
     return job
@@ -65,7 +65,7 @@ export class JobQueue {
     for (const resolve of list) resolve(job)
   }
 
-  enqueue(specs: ClipSpec[], opts: { vertical: boolean }): Job[] {
+  enqueue(specs: ClipSpec[], opts: { vertical: boolean; keepSource?: boolean }): Job[] {
     const settings = this.ctx.store.settings
     const created: Job[] = []
     for (const spec of specs) {
@@ -80,7 +80,8 @@ export class JobQueue {
         quality: settings.quality,
         vertical: opts.vertical,
         verticalMode: settings.verticalMode,
-        keepSource: settings.keepSourceCut,
+        // The publisher forces both outputs for a "shorts + full video" clip.
+        keepSource: opts.keepSource ?? settings.keepSourceCut,
         exactCuts: settings.exactCuts,
         status: 'queued',
         progress: 0,

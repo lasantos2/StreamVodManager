@@ -12,6 +12,7 @@ Every clip can also be rendered as a 9:16 vertical "shorts" version in the same 
 - Marker table with editable in/out points, ±1s/±5s nudges, and manual markers for VODs without any
 - Sequential export queue with live progress, cancel and retry
 - Landscape cut and/or 1080×1920 shorts (blurred background, centre crop or top crop)
+- Multi-clip batches with per-clip window, title, description, tags and format — saved per marker
 - Uses the VOD's own vertical feed when it has one (portrait stream, or a portrait picture pillarboxed in the frame)
 - Everything runs locally: the download only fetches the seconds around each marker
 
@@ -105,10 +106,14 @@ The **Publish** tab publishes a **batch** of clips from one broadcast:
    clip is published to YouTube only, with nothing else to configure.
 2. **Clips of a broadcast** — pick a past broadcast; every stream marker becomes one selectable clip (a marker
    means “the last 30 s were interesting”, so the clip ends at the marker). Tick the ones you want, or add a
-   finished file with **Choose a file…**.
+   finished file with **Choose a file…**. Expand any clip to give it its **own** in/out points, title, description,
+   tags and format; those edits are **saved per broadcast + marker**, so they survive switching clips, switching
+   broadcasts and restarting the app.
 3. **Defaults** — one caption, one YouTube title and one tag list for the whole batch; each platform’s options
    (YouTube visibility / made for kids, TikTok privacy / comments / duets / stitches / cover frame, Instagram
-   share-to-feed) live with its card in step 1.
+   share-to-feed) live with its card in step 1. A clip that has its own value ignores the default for that field.
+   **Name several clips at once** fills a common title plus a suffix template — tokens `{n}` (1, 2, 3…), `{time}`
+   (marker timecode), `{desc}` (marker text) and free text — with a preview before applying it to the selection.
 4. **Per clip overrides** — expand any clip and flip *caption*, *title* and/or *tags* to **Custom**; that field
    then belongs to that clip only, everything else keeps following the defaults. Overridden fields are tagged
    `title custom` in the row.
@@ -116,11 +121,25 @@ The **Publish** tab publishes a **batch** of clips from one broadcast:
    Uploads inside a batch never overlap and are spaced out; clips over a platform’s daily cap stay queued and
    continue after the quota resets (the app resumes them on its next launch).
 6. **Batches & log** — one card per batch with `published / failed / waiting` counts, a per-upload log (clip,
+   variant, title,
    title, platform, status, tries, post link, error), **Verify**, **Export CSV**, **Retry failed** and
    **Cancel waiting**. A clip counts as published when the platform returned a post id; *Verify* re-queries the
    platform for every id in the batch and marks each one confirmed or missing.
 
 ![Where to post — pick the platforms for the batch](website/assets/screenshot-publish.png)
+
+### Shorts or full videos
+
+Each clip chooses what it becomes:
+
+| Format | What is exported | Notes |
+| --- | --- | --- |
+| **Shorts 9:16** (default) | the vertical render | one upload per platform |
+| **Full video** | the landscape cut straight from the VOD, at source resolution | a normal YouTube/TikTok video; **Instagram only accepts 9:16**, so a full-only clip blocks the batch until you switch it to Shorts/Both or turn Instagram off |
+| **Both** | one export that produces the vertical render *and* the landscape cut | two uploads per platform (Instagram gets the short only) |
+
+The clip window is what decides the length: widen the in/out points of a clip (fields or ±1 s/±5 s nudges) and a
+“full video” can be a several-minute segment around the marker instead of a short.
 
 Accounts are connected once in **Settings → Publishing accounts**. Each platform needs its own developer
 app; the app shows copyable redirect URIs and step-by-step instructions inside each card.

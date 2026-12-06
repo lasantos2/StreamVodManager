@@ -2,6 +2,7 @@ import type {
   AccountState,
   EndpointStatus,
   AuthState,
+  ClipSettings,
   ClipSpec,
   ConnectStart,
   DeviceFlow,
@@ -78,6 +79,9 @@ export const CH = {
   publishVerifyBatch: 'publish:verifyBatch',
   publishExportLog: 'publish:exportLog',
   publishCancelBatch: 'publish:cancelBatch',
+  publishDrafts: 'publish:drafts',
+  publishSaveDraft: 'publish:saveDraft',
+  publishClearDraft: 'publish:clearDraft',
   publishRetryFailed: 'publish:retryFailed',
   publishJobs: 'publish:jobs',
   publishCancel: 'publish:cancel',
@@ -209,6 +213,9 @@ export interface AppApi {
     exportLog(id: string): Promise<string | null>
     cancelBatch(id: string): Promise<PublishJob[]>
     retryFailed(id: string): Promise<PublishJob[]>
+    drafts(vodId: string): Promise<ClipSettings[]>
+    saveDraft(entry: ClipSettings): Promise<ClipSettings[]>
+    clearDraft(vodId: string, key: string): Promise<ClipSettings[]>
     jobs(): Promise<PublishJob[]>
     cancel(id: string): Promise<void>
     retry(id: string): Promise<void>

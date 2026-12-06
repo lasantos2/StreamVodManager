@@ -3,6 +3,7 @@ import { CH } from '../shared/api'
 import type { AppApi, PollResult, Toast } from '../shared/api'
 import type {
   AccountState,
+  ClipSettings,
   AuthState,
   ConnectStart,
   DeviceFlow,
@@ -108,6 +109,9 @@ const api: AppApi = {
     exportLog: (id: string) => invoke<string | null>(CH.publishExportLog, id),
     cancelBatch: (id: string) => invoke<PublishJob[]>(CH.publishCancelBatch, id),
     retryFailed: (id: string) => invoke<PublishJob[]>(CH.publishRetryFailed, id),
+    drafts: (vodId: string) => invoke<ClipSettings[]>(CH.publishDrafts, vodId),
+    saveDraft: (entry: ClipSettings) => invoke<ClipSettings[]>(CH.publishSaveDraft, entry),
+    clearDraft: (vodId: string, key: string) => invoke<ClipSettings[]>(CH.publishClearDraft, vodId, key),
     jobs: () => invoke<PublishJob[]>(CH.publishJobs),
     cancel: (id: string) => invoke<void>(CH.publishCancel, id),
     retry: (id: string) => invoke<void>(CH.publishRetry, id),

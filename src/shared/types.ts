@@ -180,6 +180,30 @@ export type SocialPlatform = 'youtube' | 'tiktok' | 'instagram'
 
 export type PublishPrivacy = 'public' | 'unlisted' | 'private' | 'friends'
 
+/** The two things a clip can be turned into. */
+export type ClipFormat = 'shorts' | 'full'
+
+/** What a clip asks to be published as. */
+export type ClipFormatChoice = 'shorts' | 'full' | 'both'
+
+/** Saved per broadcast + marker, so a user's edits survive everything. */
+export interface ClipSettings {
+  /** "${vodId}:${markerId}" or "${vodId}:${filePath}". */
+  key: string
+  vodId: string
+  markerId?: string
+  filePath?: string
+  /** undefined = follow the batch defaults. */
+  title?: string
+  caption?: string
+  /** Raw tag text, parsed when the batch is queued. */
+  tags?: string
+  startSec?: number
+  endSec?: number
+  formats?: ClipFormatChoice
+  updatedAt: string
+}
+
 export interface AccountState {
   platform: SocialPlatform
   /** Credentials (client id + secret) saved. */
@@ -249,6 +273,8 @@ export interface ClipDraftInput {
   clipSpec?: ClipSpec
   /** Present when the user picked a finished file. */
   filePath?: string
+  /** Shorts, full landscape video, or both (ignored for file clips). */
+  formats?: ClipFormatChoice
   /** Only the enabled platforms, with title/caption/tags already resolved. */
   targets: PublishTargetInput[]
 }
@@ -313,6 +339,10 @@ export interface PublishJob {
   /** Position of the clip inside its batch (0-based). */
   clipIndex?: number
   clipLabel?: string
+  /** Which variant this job uploads. */
+  format?: ClipFormat
+  /** What the clip as a whole asked for. */
+  clipFormats?: ClipFormatChoice
   /** Kept so an interrupted export can be resumed. */
   clipSpec?: ClipSpec
   attempts?: number

@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { Marker, Settings, Vod } from '@shared/types'
+import type { ClipFormatChoice, Marker, Settings, SocialPlatform, Vod } from '@shared/types'
+import { deriveTitle } from '@core/publish/plans.mts'
 import { shortDuration, timecode } from '../format'
-import { customFields, type ClipDraft, type PublishDefaults } from '../publishDrafts'
-import { Button, Empty, Field, Spinner, Toggle } from './ui'
+import { customFields, windowChanged, withWindow, type ClipDraft, type PublishDefaults } from '../publishDrafts'
+import { BulkNaming, type BulkValues } from './BulkNaming'
+import { Button, Empty, Field, Spinner } from './ui'
+import { TimeInput } from './TimeInput'
 
 interface ClipSelectionProps {
   vods: Vod[]
@@ -16,11 +19,17 @@ interface ClipSelectionProps {
   drafts: ClipDraft[]
   defaults: PublishDefaults
   settings: Settings
-  onToggle: (key: string, selected: boolean) => void
+  activePlatforms: SocialPlatform[]
+  onUpdate: (key: string, patch: Partial<ClipDraft>) => void
   onToggleAll: (selected: boolean) => void
-  onExpand: (key: string) => void
-  onOverride: (key: string, field: 'title' | 'caption' | 'tags', value: string | undefined) => void
   onAddFile: () => void
+  onApplyBulk: (values: BulkValues) => void
+}
+
+const FORMAT_LABEL: Record<ClipFormatChoice, string> = {
+  shorts: 'Shorts 9:16',
+  full: 'Full video',
+  both: 'Both'
 }
 
 export function ClipSelection(props: ClipSelectionProps): ReactNode {
@@ -36,14 +45,17 @@ export function ClipSelection(props: ClipSelectionProps): ReactNode {
     return vods.filter((vod) => vod.title.toLowerCase().includes(query))
   }, [vods, search])
 
+  const defaultTitle = defaults.title.trim() ? defaults.title : deriveTitle(defaults.caption)
+  const instagramActive = props.activePlatforms.includes('instagram')
+
   return (
     <section className="card">
       <header className="card-head">
         <div>
           <h2>2 · Clips of a broadcast</h2>
           <p className="muted small">
-            Every marker on the chosen broadcast is one clip. Tick the ones to publish; each clip can override the
-            default title, caption or tags.
+            Every marker on the chosen broadcast is one clip. Tick the ones to publish; expand a clip to set its own
+            window, title, description, tags and format — every change is saved for that clip.
           </p>
         </div>
         <div className="row">
@@ -58,22 +70,24 @@ export function ClipSelection(props: ClipSelectionProps): ReactNode {
 
       <div className="clip-source-row">
         <Field label="Broadcast">
-          <select
-            className="input"
-            value={vodId ?? ''}
-            onChange={(event) => props.onSelectVod(event.target.value)}
-          >
+          <select className="input" value={vodId ?? ''} onChange={(event) => props.onSelectVod(event.target.value)}>
             <option value="">Select a broadcast…</option>
             {filteredVods.map((vod) => (
               <option key={vod.id} value={vod.id}>
-                {vod.title} · {new Date(vod.createdAt).toLocaleDateString()} · {vod.durationSec ? shortDuration(vod.durationSec) : '—'}
+                {vod.title} · {new Date(vod.createdAt).toLocaleDateString()} ·{' '}
+                {vod.durationSec ? shortDuration(vod.durationSec) : '—'}
               </option>
             ))}
           </select>
         </Field>
         {vods.length > 8 ? (
           <Field label="Find a broadcast">
-            <input className="input" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Filter by title…" />
+            <input
+              className="input"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Filter by title…"
+            />
           </Field>
         ) : null}
       </div>
@@ -88,10 +102,13 @@ export function ClipSelection(props: ClipSelectionProps): ReactNode {
           </Button>
         </div>
         <span className="muted small">
-          {selected.length} of {drafts.length} selected{selected.length > 0 ? ` · ${shortDuration(totalSeconds)} of clips` : ''}
+          {selected.length} of {drafts.length} selected
+          {selected.length > 0 ? ` · ${shortDuration(totalSeconds)} of clips` : ''}
           {markers.length > 0 ? ` · ${markers.length} marker${markers.length === 1 ? '' : 's'} on this broadcast` : ''}
         </span>
       </div>
+
+      <BulkNaming selected={selected} onApply={props.onApplyBulk} />
 
       {props.markersLoading ? <Spinner label="Loading the broadcast's markers…" /> : null}
 
@@ -110,13 +127,25 @@ export function ClipSelection(props: ClipSelectionProps): ReactNode {
       <div className="clip-rows">
         {drafts.map((draft) => {
           const custom = customFields(draft)
+          const isFile = Boolean(draft.filePath)
+          const update = (patch: Partial<ClipDraft>): void => props.onUpdate(draft.key, patch)
+          const setOverride = (field: 'title' | 'caption' | 'tags', value: string): void => {
+            const overrides = { ...draft.overrides }
+            if (value === '') delete overrides[field]
+            else overrides[field] = value
+            update({ overrides })
+          }
+          const shift = (delta: number): void => {
+            update(withWindow(draft, draft.startSec + delta, draft.endSec + delta))
+          }
+
           return (
             <div key={draft.key} className={`clip-row-card ${draft.selected ? 'is-selected' : ''}`}>
               <div className="clip-row-main">
                 <input
                   type="checkbox"
                   checked={draft.selected}
-                  onChange={(event) => props.onToggle(draft.key, event.target.checked)}
+                  onChange={(event) => update({ selected: event.target.checked })}
                   aria-label={`Select ${draft.label}`}
                 />
                 <div className="clip-row-text">
@@ -124,13 +153,17 @@ export function ClipSelection(props: ClipSelectionProps): ReactNode {
                     {draft.label}
                   </span>
                   <span className="muted xs">
-                    clip {shortDuration(draft.durationSec)} · {timecode(draft.startSec)} → {timecode(draft.endSec)}
-                    {draft.filePath ? ' · file' : ' · from marker'}
+                    {timecode(draft.startSec)} → {timecode(draft.endSec)} · {shortDuration(draft.durationSec)}
+                    {' · '}
+                    {isFile ? 'file, uploaded as-is' : FORMAT_LABEL[draft.formats]}
+                    {draft.saved ? ' · saved' : ''}
                   </span>
                 </div>
                 <div className="clip-row-tags">
+                  {windowChanged(draft) ? <span className="tag">custom timing</span> : null}
+                  {isFile ? null : draft.formats !== 'shorts' ? <span className="tag">{draft.formats}</span> : null}
                   {custom.length > 0 ? <span className="tag">{custom.join(' + ')} custom</span> : null}
-                  <Button size="sm" variant="ghost" onClick={() => props.onExpand(draft.key)}>
+                  <Button size="sm" variant="ghost" onClick={() => update({ expanded: !draft.expanded })}>
                     {draft.expanded ? 'hide' : 'customise'}
                   </Button>
                 </div>
@@ -138,33 +171,137 @@ export function ClipSelection(props: ClipSelectionProps): ReactNode {
 
               {draft.expanded ? (
                 <div className="clip-overrides">
-                  <OverrideField
-                    label="YouTube title"
-                    value={draft.overrides.title}
-                    defaultValue={defaults.title || '(from the caption)'}
-                    onChange={(value) => props.onOverride(draft.key, 'title', value)}
-                    placeholder="Title for this clip only"
-                    maxLength={100}
-                  />
-                  <OverrideField
-                    label="Caption / description"
-                    value={draft.overrides.caption}
-                    defaultValue={defaults.caption || '(empty)'}
-                    onChange={(value) => props.onOverride(draft.key, 'caption', value)}
-                    placeholder="Caption for this clip only"
-                    maxLength={5000}
-                    multiline
-                  />
-                  <OverrideField
-                    label="YouTube tags"
-                    value={draft.overrides.tags}
-                    defaultValue={defaults.tags || '(none)'}
-                    onChange={(value) => props.onOverride(draft.key, 'tags', value)}
-                    placeholder="shorts, clutch"
-                    maxLength={300}
-                  />
+                  <div className="clip-window">
+                    <label className="time-field">
+                      <span>in</span>
+                      <TimeInput
+                        value={draft.startSec}
+                        onChange={(value) => update(withWindow(draft, value, draft.endSec))}
+                        max={draft.vodDurationSec || undefined}
+                        ariaLabel="Clip start"
+                      />
+                    </label>
+                    <label className="time-field">
+                      <span>out</span>
+                      <TimeInput
+                        value={draft.endSec}
+                        onChange={(value) => update(withWindow(draft, draft.startSec, value))}
+                        max={draft.vodDurationSec || undefined}
+                        ariaLabel="Clip end"
+                      />
+                    </label>
+                    <div className="nudge-group">
+                      <Button size="sm" variant="subtle" onClick={() => shift(-5)} title="Move the clip 5 s earlier">
+                        −5s
+                      </Button>
+                      <Button size="sm" variant="subtle" onClick={() => shift(-1)} title="Move the clip 1 s earlier">
+                        −1s
+                      </Button>
+                      <Button size="sm" variant="subtle" onClick={() => shift(1)} title="Move the clip 1 s later">
+                        +1s
+                      </Button>
+                      <Button size="sm" variant="subtle" onClick={() => shift(5)} title="Move the clip 5 s later">
+                        +5s
+                      </Button>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => update(withWindow(draft, draft.markerStartSec, draft.markerEndSec))}
+                    >
+                      reset timing
+                    </Button>
+                    <span className="muted xs">{shortDuration(draft.durationSec)} clip</span>
+                  </div>
+
+                  {isFile ? (
+                    <p className="muted xs">A chosen file is uploaded as it is — the window above is informational.</p>
+                  ) : (
+                    <div className="format-choice">
+                      <span className="format-choice-label">Upload as</span>
+                      {(['shorts', 'full', 'both'] as ClipFormatChoice[]).map((choice) => (
+                        <button
+                          key={choice}
+                          type="button"
+                          className={`format-option ${draft.formats === choice ? 'is-on' : ''}`}
+                          onClick={() => update({ formats: choice })}
+                        >
+                          {FORMAT_LABEL[choice]}
+                        </button>
+                      ))}
+                      <span className="muted xs">
+                        {draft.formats === 'shorts'
+                          ? 'One 9:16 short per platform.'
+                          : draft.formats === 'full'
+                            ? 'One landscape video per platform (Instagram cannot).'
+                            : 'A short and the full landscape video — two uploads per platform.'}
+                      </span>
+                    </div>
+                  )}
+
+                  {!isFile && instagramActive && draft.formats === 'full' ? (
+                    <p className="small text-warn">
+                      Instagram only publishes 9:16 shorts — this clip needs Shorts or Both, or Instagram switched off.
+                    </p>
+                  ) : null}
+
+                  <Field label="Title" hint={`Defaults to “${defaultTitle || 'the caption'}”.`}>
+                    <div className="input-row">
+                      <input
+                        className="input"
+                        value={draft.overrides.title ?? ''}
+                        placeholder={defaultTitle || 'Uses the caption'}
+                        maxLength={100}
+                        onChange={(event) => setOverride('title', event.target.value)}
+                      />
+                      {draft.overrides.title !== undefined ? (
+                        <Button size="sm" variant="ghost" onClick={() => setOverride('title', '')}>
+                          use default
+                        </Button>
+                      ) : null}
+                    </div>
+                  </Field>
+
+                  <Field label="Description / caption" hint="Empty = the batch default caption.">
+                    <div className="input-row">
+                      <textarea
+                        className="input textarea"
+                        rows={3}
+                        value={draft.overrides.caption ?? ''}
+                        placeholder={defaults.caption || 'Uses the batch caption'}
+                        maxLength={5000}
+                        onChange={(event) => setOverride('caption', event.target.value)}
+                      />
+                      {draft.overrides.caption !== undefined ? (
+                        <Button size="sm" variant="ghost" onClick={() => setOverride('caption', '')}>
+                          use default
+                        </Button>
+                      ) : null}
+                    </div>
+                  </Field>
+
+                  <Field label="Tags" hint="Empty = the batch default tags.">
+                    <div className="input-row">
+                      <input
+                        className="input"
+                        value={draft.overrides.tags ?? ''}
+                        placeholder={defaults.tags || 'Uses the batch tags'}
+                        maxLength={300}
+                        onChange={(event) => setOverride('tags', event.target.value)}
+                      />
+                      {draft.overrides.tags !== undefined ? (
+                        <Button size="sm" variant="ghost" onClick={() => setOverride('tags', '')}>
+                          use default
+                        </Button>
+                      ) : null}
+                    </div>
+                  </Field>
+
                   <p className="muted xs">
-                    Unticked fields use the defaults from step 3{settings.defaultLeadSec + settings.defaultTailSec > 0 ? '' : ''}.
+                    Saved for this clip (broadcast {vodId ?? '—'}
+                    {isFile ? '' : `, marker at ${timecode(draft.markerPositionSec)}`}) and remembered the next time you
+                    open it.
+                    {settings.defaultLeadSec + settings.defaultTailSec > 0 ? '' : ''}
                   </p>
                 </div>
               ) : null}
@@ -173,53 +310,5 @@ export function ClipSelection(props: ClipSelectionProps): ReactNode {
         })}
       </div>
     </section>
-  )
-}
-
-function OverrideField(props: {
-  label: string
-  value: string | undefined
-  defaultValue: string
-  onChange: (value: string | undefined) => void
-  placeholder: string
-  maxLength: number
-  multiline?: boolean
-}): ReactNode {
-  const isCustom = props.value !== undefined
-  return (
-    <div className="override-field">
-      <div className="override-head">
-        <span className="override-label">{props.label}</span>
-        <Toggle
-          checked={isCustom}
-          onChange={(checked) => props.onChange(checked ? '' : undefined)}
-          label={isCustom ? 'custom' : 'uses default'}
-        />
-      </div>
-      {isCustom ? (
-        props.multiline ? (
-          <textarea
-            className="input textarea"
-            rows={3}
-            value={props.value ?? ''}
-            onChange={(event) => props.onChange(event.target.value)}
-            placeholder={props.placeholder}
-            maxLength={props.maxLength}
-          />
-        ) : (
-          <input
-            className="input"
-            value={props.value ?? ''}
-            onChange={(event) => props.onChange(event.target.value)}
-            placeholder={props.placeholder}
-            maxLength={props.maxLength}
-          />
-        )
-      ) : (
-        <div className="override-default" title={props.defaultValue}>
-          {props.defaultValue}
-        </div>
-      )}
-    </div>
   )
 }

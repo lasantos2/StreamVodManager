@@ -8,6 +8,7 @@ import type {
   ClipSpec,
   Marker,
   ClipDraftInput,
+  ClipSettings,
   PublishBatchRequest,
   PublishPrivacy,
   PublishTargetInput,
@@ -104,6 +105,30 @@ function sanitiseTarget(raw: unknown): PublishTargetInput {
   }
 }
 
+/** One saved clip edit, as it arrives from the renderer. */
+function sanitiseClipSettings(raw: unknown): ClipSettings {
+  const input = (raw ?? {}) as Record<string, unknown>
+  const text = (value: unknown, max: number): string | undefined =>
+    typeof value === 'string' ? value.slice(0, max) : undefined
+  const vodId = typeof input.vodId === 'string' ? input.vodId : ''
+  const key = typeof input.key === 'string' ? input.key : ''
+  if (!vodId || !key) throw new Error('A clip setting needs a broadcast and a clip id')
+  const formats = input.formats === 'full' || input.formats === 'both' || input.formats === 'shorts' ? input.formats : undefined
+  return {
+    key,
+    vodId,
+    markerId: text(input.markerId, 200),
+    filePath: text(input.filePath, 2000),
+    title: text(input.title, 200),
+    caption: text(input.caption, 6000),
+    tags: text(input.tags, 500),
+    startSec: input.startSec === undefined ? undefined : Math.max(0, Math.round(Number(input.startSec) || 0)),
+    endSec: input.endSec === undefined ? undefined : Math.max(0, Math.round(Number(input.endSec) || 0)),
+    formats,
+    updatedAt: new Date().toISOString()
+  }
+}
+
 /** One clip of a publish batch: a marker window to export, or an existing file. */
 function sanitiseClip(raw: unknown): ClipDraftInput {
   const input = (raw ?? {}) as Record<string, unknown>
@@ -124,6 +149,8 @@ function sanitiseClip(raw: unknown): ClipDraftInput {
 
   const filePath = typeof input.filePath === 'string' && input.filePath.trim() ? input.filePath : undefined
   if (!clipSpec && !filePath) throw new Error('Every clip needs a marker window or a file')
+  const formats =
+    input.formats === 'full' || input.formats === 'both' || input.formats === 'shorts' ? input.formats : undefined
 
   return {
     key: text(input.key, 200) || clipSpec?.markerId || filePath || '',
@@ -132,6 +159,7 @@ function sanitiseClip(raw: unknown): ClipDraftInput {
     label: text(input.label, 120),
     clipSpec,
     filePath,
+    formats,
     targets
   }
 }
@@ -455,6 +483,21 @@ export function registerIpc(deps: IpcDeps): void {
   })
 
   on(CH.publishBatches, async () => publisher.batches().map((view) => view.batch))
+
+  on(CH.publishDrafts, async (vodId) => {
+    if (typeof vodId !== 'string' || !vodId) throw new Error('Missing broadcast id')
+    return store.clipSettingsFor(vodId)
+  })
+
+  on(CH.publishSaveDraft, async (entryUntyped) => {
+    const entry = sanitiseClipSettings(entryUntyped)
+    return store.upsertClipSettings(entry)
+  })
+
+  on(CH.publishClearDraft, async (vodId, key) => {
+    if (typeof vodId !== 'string' || typeof key !== 'string') throw new Error('Missing clip id')
+    return store.clearClipSettings(vodId, key)
+  })
   on(CH.publishVerifyBatch, async (id) => {
     if (typeof id !== 'string') throw new Error('Missing batch id')
     return publisher.verifyBatch(id)
