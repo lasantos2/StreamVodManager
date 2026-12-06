@@ -1,5 +1,7 @@
 # Stream VOD Manager
 
+[![CI](https://github.com/lasantos2/StreamVodManager/actions/workflows/ci.yml/badge.svg)](https://github.com/lasantos2/StreamVodManager/actions/workflows/ci.yml)
+
 Turn the markers you drop during a Twitch stream into ready-to-post short clips — no manual scrubbing
 through a four-hour VOD.
 
@@ -424,6 +426,24 @@ mock downloader, and screenshot the form, the progress card and the finished job
 
 `SVM_MOCK_AUTH=off` renders the signed-out screens, and `SVM_USER_DATA` points the app at a throwaway
 profile so your real settings stay untouched.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request, on **Ubuntu and Windows** with Node 24:
+
+| Step | What it proves |
+| --- | --- |
+| `npm ci` | the lockfile installs cleanly |
+| `npm run typecheck` | both TypeScript projects compile |
+| `npm run build` | main, preload and renderer bundle |
+| `npm run e2e-twitch` / `e2e-publish` / `e2e-adapters` / `e2e-batch` / `e2e-archive` | the logic suites — no network, no ffmpeg, no login (309 checks) |
+
+Electron's ~100 MB binary download is skipped (`ELECTRON_SKIP_BINARY_DOWNLOAD=1`) because the checks never
+launch the app, and the installer (`npm run dist`) stays local.
+
+The real clip pipeline needs the network, so it is a manual run: **Actions → CI → Run workflow** with
+*network-checks* ticked. That job downloads yt-dlp and ffmpeg, cuts a 20 s slice of a public Twitch VOD,
+renders the 9:16 version, probes both files and uploads the frames as an artifact.
 
 ## Website (for app review and downloads)
 
