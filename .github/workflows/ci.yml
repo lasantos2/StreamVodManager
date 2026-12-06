@@ -13,9 +13,10 @@ on:
 permissions:
   contents: read
 
-# A new push to the same branch cancels the run that is still going.
+# A new push to the same branch cancels the push run that is still going, but a
+# manual run (a different event) is left alone.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -93,7 +94,7 @@ jobs:
 
       - name: Keep the rendered frames for review
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: clip-frames
           path: resources/.tmp/e2e/
