@@ -55,7 +55,7 @@ export const youtubeAdapter: PlatformAdapter = {
     'https://www.googleapis.com/auth/youtube.readonly',
     'https://www.googleapis.com/auth/yt-analytics.readonly'
   ],
-  note: 'Uploads from an unverified Google Cloud project stay private until the project passes verification. The API allows about 6 uploads a day on the default quota.',
+  note: 'Uploads from an unverified Google Cloud project stay private until the project passes verification. On the default quota YouTube accepts about 6 uploads a day — the app itself sets no cap and stops only when YouTube says so.',
 
   authorize(creds, redirectUri, state, pkceChallenge) {
     return buildAuthorizeUrl(AUTH_URL, {

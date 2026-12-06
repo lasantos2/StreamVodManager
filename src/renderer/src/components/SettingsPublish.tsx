@@ -18,7 +18,7 @@ const SETUP: Record<SocialPlatform, { redirect: string; docs: string; steps: str
       'Credentials → Create credentials → OAuth client ID → type “Desktop app”.',
       'Paste the Client ID and Client secret below, save, then Connect.'
     ],
-    caveats: 'Google accepts any loopback port, so the redirect URI above does not need to be registered. Uploads from an unverified project are private; the default quota allows ~6 uploads a day.'
+    caveats: 'Google accepts any loopback port, so the redirect URI above does not need to be registered. Uploads from an unverified project are private; on the default quota YouTube accepts ~6 uploads a day, and its quota error is what pauses the queue.'
   },
   tiktok: {
     redirect: 'http://127.0.0.1:51235/callback',

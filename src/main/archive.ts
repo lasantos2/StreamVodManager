@@ -1,8 +1,8 @@
 /**
  * Archiving whole broadcasts to YouTube: download the VOD once (resumable),
- * upload it with a resumable session, then delete the local file. Archives
- * share the YouTube daily cap and pacing with clip publishing, because both
- * look at the posts table for the day.
+ * upload it with a resumable session, then delete the local file. Nothing is
+ * capped locally — like clip publishing, an archive only waits when YouTube
+ * itself answers with a quota error.
  */
 import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
@@ -10,7 +10,7 @@ import { basename, dirname, join } from 'node:path'
 import type { ArchiveDefaults, ArchiveRequest, ArchiveStatus, PostRecord, Vod, VodArchiveJob } from '../shared/types.ts'
 import { archiveDefaults } from '../core/archive.mts'
 import { downloadVod } from '../core/downloader.mts'
-import { DEFAULT_LIMITS, decideUpload, isQuotaError, uploadsToday } from '../core/publish/limits.mts'
+import { decideUpload, isQuotaError } from '../core/publish/limits.mts'
 import type { ToolPaths } from '../core/tools.mts'
 import type { AccountsLike } from './publish/accounts'
 import type { Store } from './store'
@@ -203,11 +203,6 @@ export class ArchiveService {
           this.update(next, { phase: decision.reason, deferredUntil: decision.until })
           break
         }
-        if (decision.action === 'wait') {
-          this.update(next, { phase: decision.reason })
-          await new Promise((resolve) => setTimeout(resolve, decision.waitSec * 1000))
-          continue
-        }
         await this.run(next)
       }
     } finally {
@@ -215,27 +210,13 @@ export class ArchiveService {
     }
   }
 
-  private limit(): { dailyCap: number; gapSec: number } {
-    const settings = this.deps.store.settings
-    const limit = {
-      dailyCap: Math.max(1, settings.youtubeDailyCap ?? DEFAULT_LIMITS.youtube.dailyCap),
-      gapSec: DEFAULT_LIMITS.youtube.gapSec
-    }
-    return this.deps.mock ? { ...limit, gapSec: 0 } : limit
-  }
-
+  /** Archives only wait when YouTube itself answered with a quota error. */
   private decide() {
     return decideUpload({
-      posts: this.deps.store.state.posts,
       platform: 'youtube',
-      limit: this.limit(),
       now: new Date(),
       pausedUntil: this.deps.store.state.publishPauses?.youtube
     })
-  }
-
-  usedToday(): number {
-    return uploadsToday(this.deps.store.state.posts, 'youtube', new Date())
   }
 
   private async run(job: VodArchiveJob): Promise<void> {

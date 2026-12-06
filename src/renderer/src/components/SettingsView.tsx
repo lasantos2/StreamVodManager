@@ -320,45 +320,12 @@ export function SettingsView(props: SettingsViewProps): ReactNode {
 
       <Section
         title="Publishing limits"
-        description="How many clips may be uploaded per platform per day. Uploads over the cap stay queued and continue after the reset at 00:00 — the app does not hammer a platform it has no quota for."
+        description="The app sets no daily cap and does not space uploads out — a batch uploads as fast as the platforms accept it."
       >
-        <div className="grid-2">
-          <Field
-            label="YouTube uploads per day"
-            hint="YouTube's default quota is 10,000 units and one upload costs 1,600 → about 6 a day. Raise it only after requesting a quota increase."
-          >
-            <input
-              className="input"
-              type="number"
-              min={1}
-              max={50}
-              value={settings.youtubeDailyCap}
-              onChange={(event) => void props.onSave({ youtubeDailyCap: Number(event.target.value) })}
-            />
-          </Field>
-          <Field label="TikTok posts per day" hint="TikTok publishes no number; 12 a day is a safe default.">
-            <input
-              className="input"
-              type="number"
-              min={1}
-              max={50}
-              value={settings.tiktokDailyCap}
-              onChange={(event) => void props.onSave({ tiktokDailyCap: Number(event.target.value) })}
-            />
-          </Field>
-          <Field label="Instagram posts per day" hint="Meta allows 25 API-published posts per 24 hours.">
-            <input
-              className="input"
-              type="number"
-              min={1}
-              max={50}
-              value={settings.instagramDailyCap}
-              onChange={(event) => void props.onSave({ instagramDailyCap: Number(event.target.value) })}
-            />
-          </Field>
-        </div>
-        <p className="muted xs">
-          Uploads are also spaced out (YouTube 20 s, TikTok and Instagram 60 s) so a batch never looks like a burst.
+        <p className="muted small">
+          When a platform answers with its own quota or rate-limit error, the queue pauses that platform and shows the
+          error on the job. It then retries by itself after midnight, so nothing is lost. YouTube's default quota
+          (about 6 uploads a day) is the limit you are most likely to meet.
         </p>
       </Section>
 

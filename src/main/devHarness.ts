@@ -295,16 +295,17 @@ export async function attachHarness(win: BrowserWindow, deps: HarnessDeps): Prom
       }
       await sleep(300)
       console.log(`[harness] selection summary: ${await run(`document.querySelector('.publish-bar .muted.small')?.textContent`)}`)
-      console.log(`[harness] quota line: ${await run(`document.querySelector('.publish-bar .text-warn')?.textContent`)}`)
+      console.log(`[harness] publish-bar warning: ${await run(`document.querySelector('.publish-bar .text-warn')?.textContent`)}`)
 
       await waitFor(`document.querySelector('.publish-bar .btn-primary:not(:disabled)')`, 10_000)
       await run(`document.querySelector('.publish-bar .btn-primary')?.click()`)
 
       const logged = await waitFor(`document.querySelectorAll('.batch-log tbody tr').length >= 13`, 60_000)
       console.log(`[harness] batch log rows: ${await run(`document.querySelectorAll('.batch-log tbody tr').length`)} (waited: ${logged})`)
+      // No daily cap: all 13 uploads go through, one after another.
       const settled = await waitFor(
-        `/6 PUBLISHED/i.test(document.querySelector('.batch-summary')?.innerText || '')`,
-        90_000
+        `(document.querySelector('.batch-summary')?.innerText || '').includes('13/13 published')`,
+        240_000
       )
       await run(`document.querySelector('.batch-card')?.scrollIntoView({ block: 'center' })`)
       await sleep(600)

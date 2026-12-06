@@ -633,9 +633,6 @@ export function registerIpc(deps: IpcDeps): void {
       next.instagramHostMode = patch.instagramHostMode
     }
     if (typeof patch.instagramCatboxOptIn === 'boolean') next.instagramCatboxOptIn = patch.instagramCatboxOptIn
-    if (patch.youtubeDailyCap !== undefined) next.youtubeDailyCap = clampNumber(patch.youtubeDailyCap, 1, 50, 6)
-    if (patch.tiktokDailyCap !== undefined) next.tiktokDailyCap = clampNumber(patch.tiktokDailyCap, 1, 50, 12)
-    if (patch.instagramDailyCap !== undefined) next.instagramDailyCap = clampNumber(patch.instagramDailyCap, 1, 50, 25)
     if (typeof patch.localEndpointEnabled === 'boolean') next.localEndpointEnabled = patch.localEndpointEnabled
     if (typeof patch.webhookVerifyToken === 'string') next.webhookVerifyToken = patch.webhookVerifyToken.trim().slice(0, 120)
     if (typeof patch.publicBaseUrl === 'string') {

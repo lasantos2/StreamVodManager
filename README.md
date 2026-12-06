@@ -119,8 +119,8 @@ The **Publish** tab publishes a **batch** of clips from one broadcast:
    then belongs to that clip only, everything else keeps following the defaults. Overridden fields are tagged
    `title custom` in the row.
 5. **Publish** — each clip is exported once (9:16, via the clip queue) and uploaded to each selected platform.
-   Uploads inside a batch never overlap and are spaced out; clips over a platform’s daily cap stay queued and
-   continue after the quota resets (the app resumes them on its next launch).
+   Uploads inside a batch never overlap, but nothing is capped or deliberately slowed down: if a platform
+   answers with a quota error the queue pauses that platform and continues after the reset.
 6. **Batches & log** — one card per batch with `published / failed / waiting` counts, a per-upload log (clip,
    variant, title,
    title, platform, status, tries, post link, error), **Verify**, **Export CSV**, **Retry failed** and
@@ -153,19 +153,16 @@ app; the app shows copyable redirect URIs and step-by-step instructions inside e
 
 ### Rate limits and quotas
 
-The queue follows each platform’s published limits instead of firing everything at once. Caps are editable in
-**Settings → Publishing limits**:
+The app sets **no daily cap and no spacing**: a batch uploads as fast as the platforms accept it. The
+only thing that stops the queue is a platform's own answer.
 
-| Platform | Default cap | Spacing | Why |
-| --- | --- | --- | --- |
-| YouTube | 6 uploads/day | 20 s | one `videos.insert` costs 1,600 of the default 10,000-unit daily quota |
-| TikTok | 12 posts/day | 60 s | no published number; a conservative pace avoids `rate_limit`/`spam_risk` answers |
-| Instagram | 25 posts/day | 60 s | Meta allows 25 API-published posts per 24 hours |
-
-A 12-clip YouTube batch therefore uploads 6 today and keeps the other 6 queued with
-“*daily cap reached (6/6) — resuming after 00:00*”. If a platform answers with a quota or rate-limit error
-anyway, that one upload fails with the platform’s message, the platform pauses until the reset, and the rest
-keep waiting instead of failing one by one. Queue state survives restarts, so the app picks up where it left off.
+- A quota or rate-limit error (`quotaExceeded`, `429`, `rate_limit`, `spam_risk`, Meta's `(#4)`) fails
+  that one upload with the platform's message and pauses the platform until the next local midnight.
+  The rest of the batch then continues by itself; queue state survives restarts.
+- YouTube's default quota is the limit you are most likely to meet: 10,000 units a day, and one
+  `videos.insert` costs 1,600, so roughly 6 uploads. Ask YouTube for a quota increase if you need more.
+- Nothing is retried in a tight loop and no upload is started for a platform that is paused, so a batch
+  never hammers a platform that has just said no.
 
 Login uses the loopback technique: the app opens your browser, catches the redirect on `127.0.0.1`, and
 stores the token encrypted with DPAPI next to your settings. If the browser cannot reach the local
@@ -350,8 +347,8 @@ channel so the broadcast survives — no re-recording, no manual export.
 - **Resumable**: an interrupted download continues from the `.part` file (`yt-dlp --continue`), and an
   interrupted upload continues from the byte YouTube already accepted. Retry after a failure, a crash
   or a closed app picks up where it stopped.
-- **Same YouTube budget as clips**: archives share the 6-uploads-a-day cap and the 20 s spacing with
-  Shorts. When the cap is used up the archive waits for local midnight and starts on its own.
+- **No cap of its own**: archives queue behind nothing and upload straight away; if YouTube answers with
+  a quota error the archive pauses until local midnight and starts again on its own.
 - **Check it is still there** asks YouTube for the video and records the answer next to the job.
 
 Broadcasts longer than 12 hours are refused — that is YouTube's own limit. The archive folder lives in
@@ -375,7 +372,6 @@ Broadcasts longer than 12 hours are refused — that is YouTube's own limit. The
 | Clips rendered at once | 1–4 parallel jobs |
 | Exact cuts | Off = keyframe copy (fast, can be ~1s off). On = frame-accurate re-encode |
 | Instagram hosting | Auto-upload to catbox.moe (plus the consent toggle) or “I paste a public link” |
-| Publishing limits | Uploads per platform per day (YouTube 6, TikTok 12, Instagram 25 by default) — extra clips wait for the reset |
 | Keep the landscape file | Off = the shorts render replaces the source cut |
 | Cookies file | Optional `cookies.txt` for subscriber-only/restricted VODs |
 

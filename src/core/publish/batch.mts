@@ -4,9 +4,8 @@
  *
  * Pure and Electron-free so `scripts/e2e-batch.mts` can test it.
  */
-import type { BatchSummary, PublishBatch, PublishJob, SocialPlatform } from '../../shared/types.ts'
+import type { BatchSummary, PublishBatch, PublishJob } from '../../shared/types.ts'
 import { deriveTitle, parseTags } from './plans.mts'
-import type { PlatformLimit } from './limits.mts'
 
 export const ACTIVE_PUBLISH_STATUSES: PublishJob['status'][] = ['queued', 'exporting', 'uploading', 'processing']
 
@@ -62,21 +61,6 @@ export function resolveClipFields(
   const title = rawTitle.trim() ? rawTitle : deriveTitle(caption)
   const tags = overrides.tags !== undefined ? parseTags(overrides.tags) : defaults.tags
   return { title, caption, tags }
-}
-
-/** Rough wall-clock estimate for the review bar; exports dominate. */
-export function estimateBatchSeconds(jobs: PublishJob[], limits: Record<SocialPlatform, PlatformLimit>): number {
-  if (jobs.length === 0) return 0
-  const clips = new Set(jobs.map((job) => job.clipIndex ?? 0)).size
-  const exportSeconds = clips * 45
-  const uploadSeconds = jobs.length * 45
-  const perPlatform = new Map<SocialPlatform, number>()
-  for (const job of jobs) perPlatform.set(job.platform, (perPlatform.get(job.platform) ?? 0) + 1)
-  let gapSeconds = 0
-  for (const [platform, count] of perPlatform) {
-    gapSeconds += Math.max(0, count - 1) * (limits[platform]?.gapSec ?? 0)
-  }
-  return exportSeconds + uploadSeconds + gapSeconds
 }
 
 function csvCell(value: unknown): string {

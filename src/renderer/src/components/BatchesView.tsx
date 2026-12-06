@@ -93,7 +93,7 @@ export function BatchesView(props: BatchesViewProps): ReactNode {
                   {summary.verified > 0 ? <Pill tone="ok">{summary.verified} verified</Pill> : null}
                   <span className="muted xs">
                     {summary.posted}/{summary.requested} published
-                    {summary.waiting > 0 ? ` · ${summary.waiting} waiting for quota` : ''}
+                    {summary.waiting > 0 ? ` · ${summary.waiting} waiting for the quota to reset` : ''}
                   </span>
                   <div className="row batch-actions">
                     <Button size="sm" variant="ghost" onClick={() => setExpanded((prev) => ({ ...prev, [batch.id]: !open }))}>

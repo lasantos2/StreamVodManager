@@ -26,11 +26,6 @@ export function PlatformPicker(props: PlatformPickerProps): ReactNode {
   const active = ORDER.filter(enabled)
   const connectedCount = ORDER.filter(connected).length
 
-  const now = new Date()
-  const cap = (platform: SocialPlatform): number =>
-    platform === 'youtube' ? settings.youtubeDailyCap : platform === 'tiktok' ? settings.tiktokDailyCap : settings.instagramDailyCap
-  const remaining = (platform: SocialPlatform): number => Math.max(0, cap(platform) - uploadsToday(props.posts, platform, now))
-
   const patch = (platform: SocialPlatform, value: Partial<PlatformOptions[SocialPlatform]>): void => {
     props.onOptions({ ...options, [platform]: { ...options[platform], ...value } } as PlatformOptions)
   }
@@ -71,7 +66,10 @@ export function PlatformPicker(props: PlatformPickerProps): ReactNode {
               </span>
               {on ? (
                 <span className="platform-toggle-meta">
-                  {remaining(platform) > 0 ? `${remaining(platform)} left today` : 'cap reached'}
+                  {(() => {
+                    const today = uploadsToday(props.posts, platform, new Date())
+                    return today === 0 ? 'none today yet' : `${today} today`
+                  })()}
                 </span>
               ) : null}
               {isConnected && account?.displayName ? <span className="muted xs">{account.displayName}</span> : null}
@@ -108,7 +106,8 @@ export function PlatformPicker(props: PlatformPickerProps): ReactNode {
             label="Made for kids"
           />
           <p className="muted xs">
-            Up to {settings.youtubeDailyCap} uploads a day (quota) — {remaining('youtube')} left today.
+            No upload limit is applied here. If YouTube answers with a quota error the queue pauses and picks the rest
+            up after midnight.
           </p>
         </PlatformCard>
 
@@ -139,7 +138,7 @@ export function PlatformPicker(props: PlatformPickerProps): ReactNode {
             <Toggle checked={options.tiktok.duet} onChange={(value) => patch('tiktok', { duet: value })} label="Allow duets" />
             <Toggle checked={options.tiktok.stitch} onChange={(value) => patch('tiktok', { stitch: value })} label="Allow stitches" />
           </div>
-          <p className="muted xs">Up to {settings.tiktokDailyCap} posts a day.</p>
+          <p className="muted xs">No post limit is applied here — only TikTok's own rate-limit answers stop the queue.</p>
         </PlatformCard>
 
         <PlatformCard label="Instagram" platform="instagram" connected={connected('instagram')}>
@@ -168,7 +167,7 @@ export function PlatformPicker(props: PlatformPickerProps): ReactNode {
               />
             </Field>
           ) : null}
-          <p className="muted xs">Up to {settings.instagramDailyCap} posts a day.</p>
+          <p className="muted xs">No post limit is applied here — only Instagram's own rate-limit answers stop the queue.</p>
         </PlatformCard>
       </div>
     </section>

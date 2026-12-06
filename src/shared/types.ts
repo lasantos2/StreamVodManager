@@ -143,9 +143,6 @@ export interface Settings {
   /** Where full broadcasts are downloaded before they are uploaded. */
   archiveDir: string
   /** Uploads allowed per platform per local day (YouTube's quota is the real limit). */
-  youtubeDailyCap: number
-  tiktokDailyCap: number
-  instagramDailyCap: number
   /**
    * Optional OAuth redirect URI overrides. Empty = the built-in loopback
    * (http://127.0.0.1:<port>/callback). Platforms that insist on HTTPS

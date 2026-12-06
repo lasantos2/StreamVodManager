@@ -1,20 +1,13 @@
 #!/usr/bin/env node
 /**
- * Multi-clip publishing logic: per-platform pacing/quota decisions and the batch
- * bookkeeping (summaries, field inheritance, estimates, CSV log). No network.
+ * Multi-clip publishing logic: the pause-on-quota-error decision (there is no
+ * local daily cap) and the batch bookkeeping (summaries, field inheritance,
+ * CSV log). No network.
  *
  *   npm run e2e-batch
  */
 import assert from 'node:assert/strict'
-import {
-  DEFAULT_LIMITS,
-  decideUpload,
-  isQuotaError,
-  nextQuotaReset,
-  startOfLocalDay,
-  uploadsToday,
-  type PostLike
-} from '../src/core/publish/limits.mts'
+import { decideUpload, isQuotaError, nextQuotaReset, startOfLocalDay, uploadsToday, type PostLike } from '../src/core/publish/limits.mts'
 import {
   applyNameTemplate,
   clipFormatIssues,
@@ -23,13 +16,7 @@ import {
   normaliseClipWindow,
   planUploads
 } from '../src/core/publish/clips.mts'
-import {
-  batchLogCsv,
-  describeSummary,
-  estimateBatchSeconds,
-  resolveClipFields,
-  summariseJobs
-} from '../src/core/publish/batch.mts'
+import { batchLogCsv, describeSummary, resolveClipFields, summariseJobs } from '../src/core/publish/batch.mts'
 import type { PublishBatch, PublishJob, SocialPlatform } from '../src/shared/types.ts'
 
 let checks = 0
@@ -62,65 +49,36 @@ const today: PostLike[] = [
 equal(uploadsToday(today, 'youtube', now), 2, 'only today\'s uploads count')
 equal(uploadsToday(today, 'tiktok', now), 0, 'other platforms are independent')
 
-equal(
-  decideUpload({ posts: [], platform: 'youtube', limit: DEFAULT_LIMITS.youtube, now }).action,
-  'run',
-  'an empty day can upload straight away'
-)
-
 {
-  const gapPosts: PostLike[] = [{ platform: 'youtube', publishedAt: iso(minutesAgo(1 / 6)) }] // 10 s ago
-  const decision = decideUpload({ posts: gapPosts, platform: 'youtube', limit: DEFAULT_LIMITS.youtube, now })
-  check(decision.action === 'wait', 'a recent upload makes the next one wait for the gap')
-  if (decision.action === 'wait') {
-    check(decision.waitSec >= 9 && decision.waitSec <= 10, `gap wait is about 10 s (got ${decision.waitSec})`)
-    check(/cooling down/i.test(decision.reason), 'the wait explains itself')
-  }
-}
-
-{
-  const old: PostLike[] = [{ platform: 'youtube', publishedAt: iso(new Date(now.getTime() - 5 * 60_000)) }]
-  equal(
-    decideUpload({ posts: old, platform: 'youtube', limit: DEFAULT_LIMITS.youtube, now }).action,
-    'run',
-    'five minutes later the gap has passed'
-  )
-}
-
-{
-  const full: PostLike[] = Array.from({ length: 6 }, (_, index) => ({
+  // No local cap and no spacing: a busy day keeps uploading.
+  const busy: PostLike[] = Array.from({ length: 40 }, (_, index) => ({
     platform: 'youtube' as const,
-    publishedAt: iso(new Date(now.getTime() - (index + 1) * 10 * 60_000))
+    publishedAt: iso(new Date(now.getTime() - (index + 1) * 60_000))
   }))
-  const decision = decideUpload({ posts: full, platform: 'youtube', limit: DEFAULT_LIMITS.youtube, now })
-  check(decision.action === 'defer', 'the sixth upload fills YouTube\'s daily cap')
+  equal(uploadsToday(busy, 'youtube', now), 40, "all of today's uploads are counted")
+  equal(decideUpload({ platform: 'youtube', now }).action, 'run', 'forty uploads today do not stop the next one')
+
+  const justNow: PostLike[] = [{ platform: 'youtube', publishedAt: iso(now) }]
+  equal(uploadsToday(justNow, 'youtube', now), 1, 'a fresh upload is counted')
+  equal(decideUpload({ platform: 'youtube', now }).action, 'run', 'back-to-back uploads are allowed')
+}
+
+{
+  const decision = decideUpload({ platform: 'youtube', now, pausedUntil: iso(new Date(now.getTime() + 3 * 3600_000)) })
+  check(decision.action === 'defer', 'a pause from a real quota error defers the queue')
   if (decision.action === 'defer') {
-    check(/daily cap/i.test(decision.reason), 'the deferral says why')
-    equal(new Date(decision.until).getDate(), 6, 'and when it resumes')
+    check(/quota error/i.test(decision.reason), 'the reason names the platform error')
+    check(/trying again after/i.test(decision.reason), 'and says it retries later')
   }
 }
 
 {
-  const decision = decideUpload({
-    posts: [],
-    platform: 'youtube',
-    limit: DEFAULT_LIMITS.youtube,
-    now,
-    pausedUntil: iso(new Date(now.getTime() + 3 * 3600_000))
-  })
-  check(decision.action === 'defer', 'a paused platform defers even with quota left')
-  if (decision.action === 'defer') check(/paused/i.test(decision.reason), 'the reason mentions the pause')
-}
-
-{
-  const decision = decideUpload({
-    posts: [],
-    platform: 'youtube',
-    limit: DEFAULT_LIMITS.youtube,
-    now,
-    pausedUntil: iso(minutesAgo(120))
-  })
-  equal(decision.action, 'run', 'an expired pause does not block anything')
+  equal(decideUpload({ platform: 'tiktok', now, pausedUntil: iso(minutesAgo(120)) }).action, 'run', 'an expired pause does not block anything')
+  equal(
+    decideUpload({ platform: 'instagram', now, pausedUntil: iso(new Date(now.getTime() + 60_000)) }).action,
+    'defer',
+    'a paused Instagram waits, per platform'
+  )
 }
 
 check(isQuotaError('The request cannot be completed because you have exceeded your quota.'), 'quotaExceeded detected')
@@ -195,14 +153,6 @@ function job(overrides: Partial<PublishJob> = {}): PublishJob {
 
   const captionOnly = resolveClipFields({ ...defaults, title: '' }, { caption: 'new caption' })
   equal(captionOnly.title, 'new caption', 'the derived title follows an overridden caption')
-}
-
-{
-  const jobs = [job({ clipIndex: 0 }), job({ clipIndex: 0, platform: 'tiktok' }), job({ clipIndex: 1 }), job({ clipIndex: 1, platform: 'tiktok' })]
-  const estimate = estimateBatchSeconds(jobs, DEFAULT_LIMITS)
-  // 2 clips × 45 s export + 4 uploads × 45 s + one YouTube gap (20 s) + one TikTok gap (60 s)
-  equal(estimate, 2 * 45 + 4 * 45 + 20 + 60, 'estimate adds exports, uploads and platform gaps')
-  equal(estimateBatchSeconds([], DEFAULT_LIMITS), 0, 'an empty batch takes no time')
 }
 
 {

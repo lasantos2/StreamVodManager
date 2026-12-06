@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { AccountState, ArchiveRequest, PostRecord, Vod, VodArchiveJob } from '@shared/types'
-import { DEFAULT_LIMITS, uploadsToday } from '@core/publish/limits.mts'
+import { uploadsToday } from '@core/publish/limits.mts'
 import { api, errorMessage } from '../api'
 import { bytes, dateShort, duration, relativeTime } from '../format'
 import { Button, Empty, Field, Spinner, Toggle } from './ui'
@@ -38,7 +38,6 @@ export function ArchiveView(props: ArchiveViewProps): ReactNode {
 
   const youtube = accounts.find((account) => account.platform === 'youtube')
   const storedToday = useMemo(() => uploadsToday(posts, 'youtube', new Date()), [posts])
-  const dailyCap = DEFAULT_LIMITS.youtube.dailyCap
 
   const selected = vods.find((vod) => vod.id === selectedId) ?? null
 
@@ -114,9 +113,9 @@ export function ArchiveView(props: ArchiveViewProps): ReactNode {
         />
 
         <div className="archive-quota">
-          <span className={`dot-indicator ${storedToday >= dailyCap ? 'warn' : 'ok'}`} />
-          {storedToday} of {dailyCap} YouTube uploads used today
-          <span className="muted small"> — share out with Publish</span>
+          <span className="dot-indicator ok" />
+          {storedToday} uploaded to YouTube today
+          <span className="muted small"> — no daily limit; YouTube itself is the limit</span>
         </div>
 
         <div className="vod-items">

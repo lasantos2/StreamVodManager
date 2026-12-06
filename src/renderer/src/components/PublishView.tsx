@@ -12,7 +12,6 @@ import type {
   Vod
 } from '@shared/types'
 import { targetIssues } from '@core/publish/plans.mts'
-import { uploadsToday } from '@core/publish/limits.mts'
 import { applyNameTemplate, clipFormatIssues, formatTimecode, planUploads } from '@core/publish/clips.mts'
 import { errorMessage, api } from '../api'
 import { shortDuration } from '../format'
@@ -209,27 +208,6 @@ export function PublishView(props: PublishViewProps): ReactNode {
     return []
   }, [selected, activePlatforms, defaults, options, accounts])
 
-  const quota = useMemo(() => {
-    const now = new Date()
-    const lines: string[] = []
-    for (const platform of activePlatforms) {
-      const wanted = plans.filter((plan) => plan.platform === platform).length
-      const cap =
-        platform === 'youtube'
-          ? settings.youtubeDailyCap
-          : platform === 'tiktok'
-            ? settings.tiktokDailyCap
-            : settings.instagramDailyCap
-      const remaining = Math.max(0, cap - uploadsToday(props.posts, platform, now))
-      if (wanted > remaining) {
-        lines.push(
-          `${PLATFORM_LABEL[platform]}: ${remaining} of ${wanted} uploads fit today (cap ${cap}/day) — the rest wait for 00:00.`
-        )
-      }
-    }
-    return lines
-  }, [plans, activePlatforms, props.posts, settings])
-
   const etaSeconds = estimateSeconds(uploads, selected.length)
 
   async function publish(): Promise<void> {
@@ -291,8 +269,8 @@ export function PublishView(props: PublishViewProps): ReactNode {
           <h1>Publish clips</h1>
           <p className="muted">
             Every marker on a broadcast is a clip. Pick the ones to publish, set the defaults, then give any clip its own
-            window, title, description, tags and format — the queue exports and uploads them one by one, within each
-            platform's limits.
+            window, title, description, tags and format — the queue exports and uploads them one after another, with no
+            daily cap: only a platform's own quota error stops it.
           </p>
         </div>
         <div className="row">
@@ -390,11 +368,6 @@ export function PublishView(props: PublishViewProps): ReactNode {
                 {activePlatforms.length === 1 ? '' : 's'} = <strong>{uploads} uploads</strong>
                 {fullUploads > 0 ? ` (${shortUploads} shorts + ${fullUploads} full)` : ''} · about {shortDuration(etaSeconds)}
               </span>
-              {quota.map((line) => (
-                <span key={line} className="small text-warn">
-                  {line}
-                </span>
-              ))}
             </div>
           )}
         </div>
@@ -410,7 +383,7 @@ export function PublishView(props: PublishViewProps): ReactNode {
               <h2>Working now</h2>
               <p className="muted small">
                 {running.length} upload{running.length === 1 ? '' : 's'} in the queue
-                {waiting.length > 0 ? ` · ${waiting.length} waiting for a platform quota` : ''}.
+                {waiting.length > 0 ? ` · ${waiting.length} waiting for a platform pause to end` : ''}.
               </p>
             </div>
             <Button size="sm" variant="ghost" onClick={props.onRefreshBatches}>

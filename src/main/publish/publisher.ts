@@ -32,7 +32,7 @@ import type {
 import { uploadToCatbox } from '@core/publish/catbox.mts'
 import { targetIssues } from '@core/publish/plans.mts'
 import { ACTIVE_PUBLISH_STATUSES, batchLogCsv, describeSummary, summariseJobs } from '@core/publish/batch.mts'
-import { DEFAULT_LIMITS, decideUpload, isQuotaError, nextQuotaReset, type LimitDecision, type PlatformLimit } from '@core/publish/limits.mts'
+import { decideUpload, isQuotaError, nextQuotaReset, type LimitDecision } from '@core/publish/limits.mts'
 import { clipFormatIssues, planUploads } from '@core/publish/clips.mts'
 import { probeMedia } from '@core/exporter.mts'
 import type { ToolPaths } from '@core/tools.mts'
@@ -425,25 +425,13 @@ export class Publisher {
     void this.pump()
   }
 
-  private limits(): Record<SocialPlatform, PlatformLimit> {
-    const settings = this.deps.store.settings
-    return {
-      youtube: { dailyCap: Math.max(1, settings.youtubeDailyCap ?? DEFAULT_LIMITS.youtube.dailyCap), gapSec: DEFAULT_LIMITS.youtube.gapSec },
-      tiktok: { dailyCap: Math.max(1, settings.tiktokDailyCap ?? DEFAULT_LIMITS.tiktok.dailyCap), gapSec: DEFAULT_LIMITS.tiktok.gapSec },
-      instagram: {
-        dailyCap: Math.max(1, settings.instagramDailyCap ?? DEFAULT_LIMITS.instagram.dailyCap),
-        gapSec: DEFAULT_LIMITS.instagram.gapSec
-      }
-    }
-  }
-
+  /**
+   * No local cap: the queue runs until a platform answers with a quota or
+   * rate-limit error, which sets `publishPauses` until the next midnight.
+   */
   private decide(job: PublishJob): LimitDecision {
-    const limit = this.limits()[job.platform]
     return decideUpload({
-      posts: this.deps.store.state.posts,
       platform: job.platform,
-      // Mock runs skip the spacing so the harness stays quick; caps still apply.
-      limit: this.deps.mock ? { ...limit, gapSec: 0 } : limit,
       now: new Date(),
       pausedUntil: this.deps.store.state.publishPauses?.[job.platform] ?? null
     })
@@ -474,12 +462,6 @@ export class Publisher {
           this.deferJob(job, decision)
           continue
         }
-        if (decision.action === 'wait') {
-          this.update(job, { phase: decision.reason })
-          await sleepMs(Math.min(decision.waitSec, 30) * 1000)
-          continue
-        }
-
         const ready = await this.ensureExported(job)
         if (!ready) continue
         await this.run(job)
