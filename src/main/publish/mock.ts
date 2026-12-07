@@ -14,8 +14,24 @@ const NAMES: Record<SocialPlatform, { name: string; id: string }> = {
   instagram: { name: 'teststreamer', id: '17841400000000000' }
 }
 
+/**
+ * `SVM_MOCK_ACCOUNTS=youtube` (or a comma list) simulates a user who has only
+ * set up some platforms — useful for checking that publishing works without the
+ * others ever being connected.
+ */
+function mockConnectedPlatforms(): Record<SocialPlatform, boolean> {
+  const raw = (process.env.SVM_MOCK_ACCOUNTS ?? '').trim().toLowerCase()
+  if (!raw) return { youtube: true, tiktok: true, instagram: true }
+  const chosen = raw.split(',').map((item) => item.trim())
+  return {
+    youtube: chosen.includes('youtube'),
+    tiktok: chosen.includes('tiktok'),
+    instagram: chosen.includes('instagram')
+  }
+}
+
 export class MockAccounts implements AccountsLike {
-  private connected: Record<SocialPlatform, boolean> = { youtube: true, tiktok: true, instagram: true }
+  private connected: Record<SocialPlatform, boolean> = mockConnectedPlatforms()
   private clientIds: Partial<Record<SocialPlatform, string>> = {
     youtube: '123456789012-abcdefghijklmnopqrstuv012345.apps.googleusercontent.com',
     tiktok: 'aw1234567890abcdefghijkl',

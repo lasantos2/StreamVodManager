@@ -7,17 +7,19 @@ import type {
   ClipSpec,
   ConnectStart,
   Job,
+  ClipDraftInput,
   PostRecord,
+  PublishBatch,
   PublishJob,
-  PublishRequest,
-  PublishSource,
   Settings,
   SocialPlatform,
   ToolStatus,
-  Vod
+  Vod,
+  VodArchiveJob
 } from '@shared/types'
 import { api, errorMessage } from './api'
 import { AddVodModal } from './components/AddVodModal'
+import { ArchiveView } from './components/ArchiveView'
 import { ConnectModal } from './components/ConnectModal'
 import { JobsView } from './components/JobsView'
 import { PublishView } from './components/PublishView'
@@ -68,8 +70,9 @@ export default function App(): ReactNode {
   const [accounts, setAccounts] = useState<AccountState[]>([])
   const [publishJobs, setPublishJobs] = useState<PublishJob[]>([])
   const [posts, setPosts] = useState<PostRecord[]>([])
-  const [sources, setSources] = useState<PublishSource[]>([])
-  const [sourcesLoading, setSourcesLoading] = useState(false)
+  const [publishBatches, setPublishBatches] = useState<PublishBatch[]>([])
+  const [vodJobs, setVodJobs] = useState<VodArchiveJob[]>([])
+  const [archiveVodId, setArchiveVodId] = useState<string | null>(null)
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const toastSeq = useRef(0)
   const loadedForUser = useRef<string | null>(null)
@@ -94,7 +97,9 @@ export default function App(): ReactNode {
         setVods(data.vods)
         setAccounts(data.accounts)
         setPublishJobs(data.publishJobs)
+        setPublishBatches(data.publishBatches)
         setPosts(data.posts)
+        setVodJobs(data.vodJobs)
         setSelectedVodId(data.vods[0]?.id ?? null)
         // Tool probing runs in the background in the main process; ask for the result.
         void api.tools
@@ -113,6 +118,7 @@ export default function App(): ReactNode {
     const offAccounts = api.onAccounts((list) => setAccounts(list))
     const offPublishJob = api.onPublishJob((job) => setPublishJobs((prev) => upsertPublishJobs(prev, [job])))
     const offPosts = api.onPosts((list) => setPosts(list))
+    const offVodJob = api.onVodJob((job) => setVodJobs((prev) => mergeBy(prev, [job])))
     return () => {
       alive = false
       offJob()
@@ -122,6 +128,7 @@ export default function App(): ReactNode {
       offAccounts()
       offPublishJob()
       offPosts()
+      offVodJob()
     }
   }, [pushToast])
 
@@ -208,6 +215,15 @@ export default function App(): ReactNode {
     }
   }
 
+  const pickArchiveFolder = async (): Promise<void> => {
+    try {
+      const dir = await api.dialog.pickFolder(settings?.archiveDir || settings?.outputDir)
+      if (dir) await saveSettings({ archiveDir: dir })
+    } catch (err) {
+      pushToast('error', errorMessage(err))
+    }
+  }
+
   const removeVod = async (vod: Vod): Promise<void> => {
     try {
       await api.vods.remove(vod.id)
@@ -236,21 +252,56 @@ export default function App(): ReactNode {
   }
 
 
-  const loadSources = useCallback(async (): Promise<void> => {
-    setSourcesLoading(true)
+  const refreshBatches = useCallback(async (): Promise<void> => {
     try {
-      setSources(await api.publish.sources())
+      setPublishBatches(await api.publish.batches())
     } catch (err) {
       pushToast('error', errorMessage(err))
-    } finally {
-      setSourcesLoading(false)
     }
   }, [pushToast])
 
-  useEffect(() => {
-    if (view === 'publish') void loadSources()
-  }, [view, loadSources])
+  const enqueueBatch = async (request: { label: string; clips: ClipDraftInput[] }) => {
+    const result = await api.publish.enqueueBatch(request)
+    await refreshBatches()
+    return result
+  }
 
+  const verifyBatch = async (id: string): Promise<void> => {
+    try {
+      const verified = await api.publish.verifyBatch(id)
+      setPublishJobs((prev) => upsertPublishJobs(prev, verified))
+      await refreshBatches()
+    } catch (err) {
+      pushToast('error', errorMessage(err))
+    }
+  }
+
+  const exportLog = async (id: string): Promise<void> => {
+    try {
+      const saved = await api.publish.exportLog(id)
+      if (saved) pushToast('success', 'Log saved to ' + saved)
+    } catch (err) {
+      pushToast('error', errorMessage(err))
+    }
+  }
+
+  const retryFailed = async (id: string): Promise<void> => {
+    try {
+      const retried = await api.publish.retryFailed(id)
+      setPublishJobs((prev) => upsertPublishJobs(prev, retried))
+    } catch (err) {
+      pushToast('error', errorMessage(err))
+    }
+  }
+
+  const cancelBatch = async (id: string): Promise<void> => {
+    try {
+      const cancelled = await api.publish.cancelBatch(id)
+      setPublishJobs((prev) => upsertPublishJobs(prev, cancelled))
+    } catch (err) {
+      pushToast('error', errorMessage(err))
+    }
+  }
   const saveCredentials = async (platform: SocialPlatform, input: { clientId: string; clientSecret?: string }): Promise<void> => {
     setAccounts(await api.accounts.save(platform, input))
   }
@@ -279,13 +330,6 @@ export default function App(): ReactNode {
     }
   }
 
-  const enqueuePublish = async (request: PublishRequest): Promise<PublishJob[]> => {
-    const created = await api.publish.enqueue(request)
-    setPublishJobs((prev) => upsertPublishJobs(prev, created))
-    setView('publish')
-    return created
-  }
-
   const refreshMetrics = async (platforms?: SocialPlatform[]): Promise<void> => {
     try {
       setPosts(await api.publish.refreshMetrics(platforms))
@@ -299,7 +343,6 @@ export default function App(): ReactNode {
     setPosts(await api.publish.removePost(id))
   }
 
-  const checkPublishFile = (path: string) => api.publish.check(path)
 
   const openConnect = (): void => {
     if (!settings?.clientId) {
@@ -347,6 +390,7 @@ export default function App(): ReactNode {
         auth={auth}
         activeJobs={activeJobs}
         activePublishes={publishJobs.filter((job) => ['queued', 'uploading', 'processing'].includes(job.status)).length}
+        activeArchives={vodJobs.filter((job) => ['queued', 'downloading', 'uploading', 'processing'].includes(job.status)).length}
         onConnect={openConnect}
         onOpenSettings={() => setView('settings')}
       />
@@ -373,6 +417,10 @@ export default function App(): ReactNode {
                 vod={selectedVod}
                 settings={settings}
                 onExport={exportClips}
+                onArchive={() => {
+                  setArchiveVodId(selectedVod.id)
+                  setView('archive')
+                }}
                 pushToast={pushToast}
               />
             ) : (
@@ -394,26 +442,38 @@ export default function App(): ReactNode {
               />
             )}
           </VodsView>
+        ) : view === 'archive' ? (
+          <ArchiveView
+            vods={vods}
+            vodsBusy={vodsBusy}
+            jobs={vodJobs}
+            posts={posts}
+            accounts={accounts}
+            initialVodId={archiveVodId ?? selectedVodId}
+            onRefreshVods={() => void refreshVods()}
+            onOpenSettings={() => setView('settings')}
+          />
         ) : view === 'publish' ? (
           <PublishView
+            settings={settings}
             accounts={accounts}
-            sources={sources}
-            sourcesLoading={sourcesLoading}
+            vods={vods}
+            vodsBusy={vodsBusy}
+            onRefreshVods={() => void refreshVods()}
             jobs={publishJobs}
             posts={posts}
-            settings={settings}
-            isMock={boot.isMock}
-            onRefreshSources={() => void loadSources()}
-            onChooseFile={api.publish.pickFile}
-            onCheck={checkPublishFile}
-            onEnqueue={enqueuePublish}
-            onCancelJob={(id) => void api.publish.cancel(id)}
-            onRetryJob={(id) => void api.publish.retry(id)}
-            onClearJobs={() => void api.publish.clearFinished().then(setPublishJobs)}
+            batches={publishBatches}
+            onRefreshBatches={() => void refreshBatches()}
+            onEnqueueBatch={enqueueBatch}
+            onVerifyBatch={(id) => void verifyBatch(id)}
+            onExportLog={(id) => void exportLog(id)}
+            onRetryFailed={(id) => void retryFailed(id)}
+            onCancelBatch={(id) => void cancelBatch(id)}
             onRefreshMetrics={refreshMetrics}
             onRemovePost={(id) => void removePost(id)}
             onOpenSettings={() => setView('settings')}
             pushToast={pushToast}
+            isMock={boot.isMock}
           />
         ) : view === 'queue' ? (
           <JobsView
@@ -439,6 +499,7 @@ export default function App(): ReactNode {
             onInstallTools={installTools}
             onPickTool={pickTool}
             onPickFolder={pickFolder}
+            onPickArchiveFolder={pickArchiveFolder}
             onConnect={() => setConnectOpen(true)}
             onDisconnect={() => void disconnect()}
             accounts={accounts}

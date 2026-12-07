@@ -1,237 +1,277 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type {
   AccountState,
-  MediaCheck,
+  ClipDraftInput,
+  Marker,
   PostRecord,
+  PublishBatch,
   PublishJob,
-  PublishRequest,
-  PublishSource,
-  PublishTargetInput,
   Settings,
-  SocialPlatform
+  SocialPlatform,
+  Vod
 } from '@shared/types'
-import { activePlatforms, CAPTION_LIMITS, deriveTitle, parseTags, platformWarnings, targetIssues } from '@core/publish/plans.mts'
+import { targetIssues } from '@core/publish/plans.mts'
+import { applyNameTemplate, clipFormatIssues, formatTimecode, planUploads } from '@core/publish/clips.mts'
+import { errorMessage, api } from '../api'
 import { shortDuration } from '../format'
-import { Button, Field, Pill, Progress, Spinner, Toggle } from './ui'
+import {
+  ALL_PLATFORMS,
+  buildTargets,
+  draftsFromMarkers,
+  draftFromFile,
+  estimateSeconds,
+  toDraftSettings,
+  type ClipDraft,
+  type PlatformOptions,
+  type PublishDefaults
+} from '../publishDrafts'
+import { BatchesView } from './BatchesView'
+import type { BulkValues } from './BulkNaming'
+import { ClipSelection } from './ClipSelection'
+import { PlatformPicker } from './PlatformPicker'
 import { PublishPosts } from './PublishPosts'
+import { Button, Field, Progress, Spinner } from './ui'
 
 interface PublishViewProps {
+  settings: Settings
   accounts: AccountState[]
-  sources: PublishSource[]
-  sourcesLoading: boolean
+  vods: Vod[]
+  vodsBusy: boolean
+  onRefreshVods: () => void
   jobs: PublishJob[]
   posts: PostRecord[]
-  settings: Settings
-  isMock: boolean
-  onRefreshSources: () => void
-  onChooseFile: () => Promise<{ path: string; check: MediaCheck } | null>
-  onCheck: (path: string) => Promise<MediaCheck>
-  onEnqueue: (request: PublishRequest) => Promise<PublishJob[]>
-  onCancelJob: (id: string) => void
-  onRetryJob: (id: string) => void
-  onClearJobs: () => void
+  batches: PublishBatch[]
+  onRefreshBatches: () => void
+  onEnqueueBatch: (request: { label: string; clips: ClipDraftInput[] }) => Promise<{ batch: PublishBatch; jobs: PublishJob[] }>
+  onVerifyBatch: (id: string) => void
+  onExportLog: (id: string) => void
+  onRetryFailed: (id: string) => void
+  onCancelBatch: (id: string) => void
   onRefreshMetrics: (platforms?: SocialPlatform[]) => void | Promise<void>
   onRemovePost: (id: string) => void
   onOpenSettings: () => void
   pushToast: (kind: 'info' | 'success' | 'error', message: string) => void
-}
-
-interface Selection {
-  path: string
-  fileName: string
-  check: MediaCheck
+  isMock: boolean
 }
 
 const PLATFORM_LABEL: Record<SocialPlatform, string> = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram' }
-const SELECTION_KEY = 'svm.publish.enabled'
-const ALL_PLATFORMS: SocialPlatform[] = ['youtube', 'tiktok', 'instagram']
-
-function readStoredSelection(): Record<SocialPlatform, boolean> {
-  const fallback = { youtube: true, tiktok: true, instagram: true }
-  try {
-    const raw = localStorage.getItem(SELECTION_KEY)
-    if (!raw) return fallback
-    const parsed = JSON.parse(raw) as Partial<Record<SocialPlatform, boolean>>
-    return {
-      youtube: parsed.youtube !== false,
-      tiktok: parsed.tiktok !== false,
-      instagram: parsed.instagram !== false
-    }
-  } catch {
-    return fallback
-  }
-}
 
 export function PublishView(props: PublishViewProps): ReactNode {
-  const { accounts, sources, jobs, posts, settings } = props
-  const [selection, setSelection] = useState<Selection | null>(null)
-  const [checking, setChecking] = useState(false)
-  const [caption, setCaption] = useState('')
-  const [title, setTitle] = useState('')
-  const [tags, setTags] = useState('shorts')
-  const [posting, setPosting] = useState(false)
-  const uploadsRef = useRef<HTMLElement | null>(null)
+  const { settings, accounts, vods, jobs, batches } = props
+  const [vodId, setVodId] = useState<string | null>(null)
+  const [markers, setMarkers] = useState<Marker[]>([])
+  const [markersLoading, setMarkersLoading] = useState(false)
+  const [drafts, setDrafts] = useState<ClipDraft[]>([])
+  const [defaults, setDefaults] = useState<PublishDefaults>({ caption: '', title: '', tags: 'shorts' })
+  const [options, setOptions] = useState<PlatformOptions>({
+    youtube: { enabled: true, privacy: 'public', madeForKids: false },
+    tiktok: { enabled: true, privacy: 'public', comments: true, duet: true, stitch: true, coverSec: 1 },
+    instagram: { enabled: true, shareToFeed: true, ownUrl: false, videoUrl: '' }
+  })
+  const [publishing, setPublishing] = useState(false)
 
-  const storedSelection = readStoredSelection()
-  const [youtube, setYoutube] = useState({ enabled: storedSelection.youtube, privacy: 'public', madeForKids: false })
-  const [tiktok, setTiktok] = useState({ enabled: storedSelection.tiktok, privacy: 'public', comments: true, duet: true, stitch: true, coverSec: 1 })
-  const [instagram, setInstagram] = useState({ enabled: storedSelection.instagram, shareToFeed: true, ownUrl: false, videoUrl: '' })
-
-  // Remember which platforms the user wants so a skipped one stays skipped.
-  useEffect(() => {
-    try {
-      localStorage.setItem(SELECTION_KEY, JSON.stringify({ youtube: youtube.enabled, tiktok: tiktok.enabled, instagram: instagram.enabled }))
-    } catch {
-      /* storage can be unavailable; the selection just is not remembered */
-    }
-  }, [youtube.enabled, tiktok.enabled, instagram.enabled])
-
-  const isEnabled = (platform: SocialPlatform): boolean =>
-    platform === 'youtube' ? youtube.enabled : platform === 'tiktok' ? tiktok.enabled : instagram.enabled
-
-  const setEnabled = (platform: SocialPlatform, value: boolean): void => {
-    if (platform === 'youtube') setYoutube((state) => ({ ...state, enabled: value }))
-    else if (platform === 'tiktok') setTiktok((state) => ({ ...state, enabled: value }))
-    else setInstagram((state) => ({ ...state, enabled: value }))
-  }
+  const draftsRef = useRef<ClipDraft[]>([])
+  draftsRef.current = drafts
+  const dirtyKeys = useRef(new Set<string>())
+  const saveTimer = useRef<number | null>(null)
 
   const accountFor = (platform: SocialPlatform): AccountState | undefined => accounts.find((account) => account.platform === platform)
   const connected = (platform: SocialPlatform): boolean => Boolean(accountFor(platform)?.connected)
 
-  // Default to the newest vertical export when the tab opens.
-  useEffect(() => {
-    if (selection || sources.length === 0) return
-    const first = sources.find((source) => source.height > source.width) ?? sources[0]
-    if (!first) return
-    void selectSource(first)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sources])
-
-  async function selectSource(source: PublishSource): Promise<void> {
-    setChecking(true)
-    try {
-      const check = await props.onCheck(source.path)
-      setSelection({ path: source.path, fileName: source.fileName, check })
-    } catch (err) {
-      props.pushToast('error', err instanceof Error ? err.message : String(err))
-      setSelection({
-        path: source.path,
-        fileName: source.fileName,
-        check: {
-          width: source.width,
-          height: source.height,
-          durationSec: source.durationSec,
-          vertical: source.height > source.width,
-          warnings: []
-        }
-      })
-    } finally {
-      setChecking(false)
-    }
-  }
-
-  async function chooseFile(): Promise<void> {
-    const picked = await props.onChooseFile()
-    if (!picked) return
-    setSelection({ path: picked.path, fileName: picked.path.split(/[\\/]/).pop() ?? picked.path, check: picked.check })
-  }
-
-  const tagList = useMemo(() => parseTags(tags), [tags])
-  const effectiveTitle = title.trim() || deriveTitle(caption)
-
-  const active = useMemo(
-    () =>
-      activePlatforms(
-        { youtube: youtube.enabled, tiktok: tiktok.enabled, instagram: instagram.enabled },
-        { youtube: connected('youtube'), tiktok: connected('tiktok'), instagram: connected('instagram') }
-      ),
-    [youtube.enabled, tiktok.enabled, instagram.enabled, accounts]
+  // Only connected platforms can be enabled, and only enabled ones get jobs.
+  const activePlatforms = useMemo(
+    () => ALL_PLATFORMS.filter((platform) => connected(platform) && options[platform].enabled),
+    [accounts, options]
   )
 
-  const targets = useMemo<PublishTargetInput[]>(() => {
-    const list: PublishTargetInput[] = []
-    if (active.includes('youtube')) {
-      list.push({
-        platform: 'youtube',
-        enabled: true,
-        title: effectiveTitle,
-        caption,
-        privacy: youtube.privacy as PublishTargetInput['privacy'],
-        tags: tagList,
-        madeForKids: youtube.madeForKids
-      })
+  /** Writes every pending clip edit to disk (debounced while typing). */
+  const flushSaves = useCallback(async (): Promise<void> => {
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
     }
-    if (active.includes('tiktok')) {
-      list.push({
-        platform: 'tiktok',
-        enabled: true,
-        title: '',
-        caption,
-        privacy: tiktok.privacy as PublishTargetInput['privacy'],
-        disableComments: !tiktok.comments,
-        disableDuet: !tiktok.duet,
-        disableStitch: !tiktok.stitch,
-        coverTimeMs: Math.max(0, Math.round(tiktok.coverSec * 1000))
-      })
+    const keys = [...dirtyKeys.current]
+    dirtyKeys.current.clear()
+    if (keys.length === 0) return
+    const toSave = draftsRef.current.filter((draft) => keys.includes(draft.key))
+    for (const draft of toSave) {
+      if (!draft.vodId) continue
+      await api.publish.saveDraft(toDraftSettings(draft)).catch(() => undefined)
     }
-    if (active.includes('instagram')) {
-      list.push({
-        platform: 'instagram',
-        enabled: true,
-        title: '',
-        caption,
-        privacy: 'public',
-        shareToFeed: instagram.shareToFeed,
-        videoUrl: instagram.ownUrl ? instagram.videoUrl.trim() : undefined
-      })
+    setDrafts((prev) => prev.map((draft) => (keys.includes(draft.key) ? { ...draft, saved: true } : draft)))
+  }, [])
+
+  const scheduleSave = useCallback((): void => {
+    if (saveTimer.current) window.clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => void flushSaves(), 400)
+  }, [flushSaves])
+
+  useEffect(() => {
+    return () => {
+      void flushSaves()
     }
-    return list
-  }, [active, youtube, tiktok, instagram, caption, effectiveTitle, tagList])
+  }, [flushSaves])
+
+  // Pick the newest broadcast once the list is available.
+  useEffect(() => {
+    if (vodId || vods.length === 0) return
+    setVodId(vods[0]?.id ?? null)
+  }, [vods, vodId])
+
+  const loadMarkers = useCallback(
+    async (id: string): Promise<void> => {
+      setMarkersLoading(true)
+      try {
+        const [list, saved] = await Promise.all([api.markers.list(id), api.publish.drafts(id)])
+        setMarkers(list)
+        const vod = vods.find((item) => item.id === id)
+        const built = draftsFromMarkers(list, vod, settings.defaultLeadSec, settings.defaultTailSec, saved)
+        // Keep clips that were added as files; replace the marker clips.
+        setDrafts((prev) => [...prev.filter((draft) => draft.filePath), ...built])
+      } catch (err) {
+        props.pushToast('error', errorMessage(err))
+        setMarkers([])
+      } finally {
+        setMarkersLoading(false)
+      }
+    },
+    [vods, settings.defaultLeadSec, settings.defaultTailSec, props.pushToast]
+  )
+
+  useEffect(() => {
+    if (vodId) void loadMarkers(vodId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vodId])
+
+  const updateDraft = (key: string, patch: Partial<ClipDraft>): void => {
+    setDrafts((prev) => prev.map((draft) => (draft.key === key ? { ...draft, ...patch, saved: false } : draft)))
+    dirtyKeys.current.add(key)
+    scheduleSave()
+  }
+
+  const applyBulk = (values: BulkValues): void => {
+    const chosen = draftsRef.current.filter((draft) => draft.selected)
+    if (chosen.length === 0) return
+    const byKey = new Map(chosen.map((draft, index) => [draft.key, index + 1]))
+    setDrafts((prev) =>
+      prev.map((draft) => {
+        const position = byKey.get(draft.key)
+        if (!position) return draft
+        const tokens = {
+          n: position,
+          time: formatTimecode(draft.markerPositionSec),
+          desc: draft.description ?? ''
+        }
+        const overrides = { ...draft.overrides }
+        if (values.baseTitle.trim() || values.suffix.trim()) {
+          const title = applyNameTemplate(`${values.baseTitle} ${values.suffix}`.trim(), tokens)
+          if (title) overrides.title = title
+        }
+        if (values.caption.trim()) overrides.caption = applyNameTemplate(values.caption, tokens)
+        if (values.tags.trim()) overrides.tags = values.tags
+        dirtyKeys.current.add(draft.key)
+        return { ...draft, overrides, saved: false }
+      })
+    )
+    scheduleSave()
+    props.pushToast('success', `Named ${chosen.length} clip${chosen.length === 1 ? '' : 's'}`)
+  }
+
+  const selected = drafts.filter((draft) => draft.selected)
+  const plans = useMemo(
+    () => selected.flatMap((draft) => planUploads(draft.formats, activePlatforms)),
+    [selected, activePlatforms]
+  )
+  const uploads = plans.length
+  const shortUploads = plans.filter((plan) => plan.format === 'shorts').length
+  const fullUploads = plans.filter((plan) => plan.format === 'full').length
+
+  const targetsFor = (draft: ClipDraft): ReturnType<typeof buildTargets> =>
+    buildTargets(draft, defaults, options, activePlatforms)
 
   const issues = useMemo(() => {
-    if (!selection) return ['Choose a clip first.']
-    const list: string[] = []
-    if (targets.length === 0) {
-      list.push(accounts.some((account) => account.connected) ? 'Select at least one platform to post to.' : 'Connect a publishing account in Settings first.')
+    if (selected.length === 0) return ['Select at least one clip.']
+    if (drafts.filter((draft) => draft.filePath).length === 0 && activePlatforms.length === 0) {
+      return ['Pick at least one platform in step 1 (Where to post).']
     }
-    for (const target of targets) {
-      const platformIssues = targetIssues(target, true)
-      for (const issue of platformIssues) list.push(`${PLATFORM_LABEL[target.platform]}: ${issue}`)
+    for (const draft of selected) {
+      for (const issue of clipFormatIssues(draft.formats, activePlatforms)) return [`${draft.label}: ${issue}`]
+      for (const target of targetsFor(draft)) {
+        const found = targetIssues(target, true)
+        if (found.length > 0) return [`${draft.label} · ${PLATFORM_LABEL[target.platform]}: ${found[0]}`]
+      }
     }
-    if (instagram.enabled && instagram.ownUrl && !/^https:\/\//i.test(instagram.videoUrl.trim())) {
-      list.push('Instagram: the video link must be a public HTTPS URL.')
+    if (options.instagram.enabled && connected('instagram') && options.instagram.ownUrl && !/^https:\/\//i.test(options.instagram.videoUrl.trim())) {
+      return ['Instagram: the public video link must start with https://']
     }
-    return list
-  }, [selection, targets, instagram, accounts])
+    return []
+  }, [selected, activePlatforms, defaults, options, accounts])
 
-  const captionLength = caption.length
-  const tooLong = (platform: SocialPlatform): boolean => captionLength > CAPTION_LIMITS[platform].caption
+  const etaSeconds = estimateSeconds(uploads, selected.length)
 
-  async function submit(): Promise<void> {
-    if (!selection || issues.length > 0) return
-    setPosting(true)
+  async function publish(): Promise<void> {
+    if (issues.length > 0 || publishing) return
+    setPublishing(true)
     try {
-      const created = await props.onEnqueue({ filePath: selection.path, targets })
-      props.pushToast('success', `${created.length} upload${created.length === 1 ? '' : 's'} queued`)
-      window.setTimeout(() => uploadsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150)
+      await flushSaves()
+      const clips: ClipDraftInput[] = selected.map((draft) => ({
+        key: draft.key,
+        markerId: draft.markerId,
+        vodId: draft.vodId,
+        label: draft.label,
+        clipSpec: draft.clipSpec,
+        filePath: draft.filePath,
+        formats: draft.filePath ? undefined : draft.formats,
+        targets: targetsFor(draft)
+      }))
+      const vod = vods.find((item) => item.id === vodId)
+      const { batch } = await props.onEnqueueBatch({
+        label: `${selected.length} clip${selected.length === 1 ? '' : 's'}${vod ? ` · ${vod.title}` : ''}`,
+        clips
+      })
+      props.pushToast('success', `Queued ${batch.jobCount} upload${batch.jobCount === 1 ? '' : 's'} — see Batches & log`)
     } catch (err) {
-      props.pushToast('error', err instanceof Error ? err.message : String(err))
+      props.pushToast('error', errorMessage(err))
     } finally {
-      setPosting(false)
+      setPublishing(false)
     }
   }
 
-  const activeJobs = jobs.filter((job) => ['queued', 'uploading', 'processing'].includes(job.status))
-  const finishedJobs = jobs.filter((job) => !['queued', 'uploading', 'processing'].includes(job.status)).slice(0, 6)
-  const warnings = selection ? platformWarnings('youtube', selection.check) : []
+  async function addFile(): Promise<void> {
+    try {
+      const picked = await api.publish.pickFile()
+      if (!picked) return
+      setDrafts((prev) => {
+        if (prev.some((draft) => draft.key === picked.path)) return prev
+        return [draftFromFile(picked.path, picked.check), ...prev]
+      })
+      props.pushToast('info', 'File added to the selection')
+    } catch (err) {
+      props.pushToast('error', errorMessage(err))
+    }
+  }
+
+  const running = jobs.filter(
+    (job) =>
+      ['queued', 'exporting', 'uploading', 'processing'].includes(job.status) &&
+      !(job.deferredUntil && new Date(job.deferredUntil).getTime() > Date.now())
+  )
+  const waiting = jobs.filter((job) => job.status === 'queued' && job.deferredUntil && new Date(job.deferredUntil).getTime() > Date.now())
+  const batchPreviews = batches
+    .map((batch) => ({ batch, jobs: jobs.filter((job) => job.batchId === batch.id) }))
+    .filter((entry) => entry.jobs.length > 0)
 
   return (
     <div className="page publish-page">
       <header className="page-head">
         <div>
-          <h1>Publish a short</h1>
-          <p className="muted">One clip, one caption — pick the platforms you want it on. Each post goes through that platform’s official API.</p>
+          <h1>Publish clips</h1>
+          <p className="muted">
+            Every marker on a broadcast is a clip. Pick the ones to publish, set the defaults, then give any clip its own
+            window, title, description, tags and format — the queue exports and uploads them one after another, with no
+            daily cap: only a platform's own quota error stops it.
+          </p>
         </div>
         <div className="row">
           <Button variant="subtle" onClick={props.onOpenSettings}>
@@ -240,239 +280,81 @@ export function PublishView(props: PublishViewProps): ReactNode {
         </div>
       </header>
 
-      {/* 1 — clip */}
+      <PlatformPicker
+        accounts={accounts}
+        settings={settings}
+        options={options}
+        posts={props.posts}
+        onChange={(platform, enabled) => setOptions((prev) => ({ ...prev, [platform]: { ...prev[platform], enabled } }))}
+        onOptions={setOptions}
+        onOpenSettings={props.onOpenSettings}
+      />
+
+      <ClipSelection
+        vods={vods}
+        vodId={vodId}
+        onSelectVod={setVodId}
+        onRefreshVods={props.onRefreshVods}
+        vodsBusy={props.vodsBusy}
+        markers={markers}
+        markersLoading={markersLoading}
+        drafts={drafts}
+        defaults={defaults}
+        settings={settings}
+        activePlatforms={activePlatforms}
+        onUpdate={updateDraft}
+        onToggleAll={(value) => setDrafts((prev) => prev.map((draft) => ({ ...draft, selected: value })))}
+        onAddFile={() => void addFile()}
+        onApplyBulk={applyBulk}
+      />
+
       <section className="card">
         <header className="card-head">
           <div>
-            <h2>1 · Clip</h2>
-            <p className="muted small">Finished exports from the queue, or any file on disk.</p>
+            <h2>3 · Defaults for every clip</h2>
+            <p className="muted small">
+              Clips use these values unless they have their own title, description or tags. Platforms and their options
+              are in step 1.
+            </p>
           </div>
-          <div className="row">
-            <Button size="sm" variant="ghost" onClick={props.onRefreshSources}>
-              Refresh
-            </Button>
-            <Button size="sm" variant="subtle" onClick={() => void chooseFile()}>
-              Choose a file…
-            </Button>
-          </div>
-        </header>
-        <div className="clip-picker">
-          <div className="clip-list">
-            {props.sourcesLoading ? <Spinner label="Looking for exported clips…" /> : null}
-            {!props.sourcesLoading && sources.length === 0 ? (
-              <p className="muted small">No exports yet — cut a clip in Broadcasts first, or pick a file above.</p>
-            ) : null}
-            {sources.map((source) => (
-              <button
-                key={source.path}
-                type="button"
-                className={`clip-row ${selection?.path === source.path ? 'is-selected' : ''}`}
-                onClick={() => void selectSource(source)}
-              >
-                <span className={`tag ${source.height > source.width ? '' : 'tag-warn'}`}>{source.height > source.width ? '9:16' : '16:9'}</span>
-                <span className="clip-name" title={source.path}>
-                  {source.fileName}
-                </span>
-                <span className="muted small">
-                  {source.width}×{source.height} · {shortDuration(source.durationSec)}
-                </span>
-              </button>
-            ))}
-          </div>
-
-          <div className="clip-summary">
-            {selection ? (
-              <>
-                <div className="clip-summary-title">{selection.fileName}</div>
-                <div className="muted small">
-                  {selection.check.width}×{selection.check.height} · {shortDuration(selection.check.durationSec)} ·{' '}
-                  {selection.check.vertical ? 'vertical' : 'landscape'}
-                </div>
-                {checking ? <Spinner label="Checking the file…" /> : null}
-                {warnings.length > 0 ? (
-                  <ul className="warn-list">
-                    {warnings.map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="small text-ok">Looks good for Shorts, Reels and TikTok.</p>
-                )}
-              </>
-            ) : (
-              <p className="muted small">Pick a clip to see its length and framing.</p>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* 2 — caption */}
-      <section className="card">
-        <header className="card-head">
-          <div>
-            <h2>2 · Caption</h2>
-            <p className="muted small">Used as the YouTube description and the TikTok / Instagram caption.</p>
-          </div>
-          <Button size="sm" variant="ghost" onClick={() => void navigator.clipboard.writeText(caption)} disabled={!caption}>
-            Copy
-          </Button>
         </header>
         <textarea
           className="input textarea"
-          rows={5}
-          value={caption}
-          onChange={(event) => setCaption(event.target.value)}
-          placeholder="Something worth watching… #shorts"
-          maxLength={CAPTION_LIMITS.youtube.caption}
+          rows={3}
+          value={defaults.caption}
+          onChange={(event) => setDefaults((prev) => ({ ...prev, caption: event.target.value }))}
+          placeholder="Caption / description (TikTok and Instagram use this, YouTube puts it in the description) #shorts"
+          maxLength={5000}
         />
         <div className="counters">
-          {(['youtube', 'tiktok', 'instagram'] as SocialPlatform[]).map((platform) => (
-            <span key={platform} className={`counter ${tooLong(platform) ? 'is-over' : ''}`}>
-              {PLATFORM_LABEL[platform]} {captionLength}/{CAPTION_LIMITS[platform].caption}
+          {ALL_PLATFORMS.map((platform) => (
+            <span
+              key={platform}
+              className={`counter ${defaults.caption.length > (platform === 'youtube' ? 5000 : 2200) ? 'is-over' : ''}`}
+            >
+              {PLATFORM_LABEL[platform]} {defaults.caption.length}/{platform === 'youtube' ? 5000 : 2200}
             </span>
           ))}
         </div>
         <div className="grid-2">
-          <Field label="YouTube title" hint={`Defaults to the first caption line. ${effectiveTitle.length}/100`}>
-            <input className="input" value={title} onChange={(event) => setTitle(event.target.value)} placeholder={deriveTitle(caption)} maxLength={100} />
-          </Field>
-          <Field label="YouTube tags" hint="Comma separated. Hashtags in the caption are fine too.">
-            <input className="input" value={tags} onChange={(event) => setTags(event.target.value)} placeholder="shorts, valorant, clutch" />
-          </Field>
-        </div>
-      </section>
-
-      {/* 3 — where to post */}
-      <section className="card">
-        <header className="card-head">
-          <div>
-            <h2>3 · Where to post</h2>
-            <p className="muted small">
-              Only the platforms you pick get a job — skip one and it is never touched. Unconnected accounts are
-              skipped automatically.
-            </p>
-          </div>
-          <span className="muted small">
-            {active.length} of {ALL_PLATFORMS.length} selected
-          </span>
-        </header>
-        <div className="platform-toggles">
-          {ALL_PLATFORMS.map((platform) => {
-            const isConnected = connected(platform)
-            const on = isConnected && isEnabled(platform)
-            return (
-              <button
-                key={platform}
-                type="button"
-                data-platform={platform}
-                className={`platform-toggle ${on ? 'is-on' : ''} ${isConnected ? '' : 'is-disabled'}`}
-                disabled={!isConnected}
-                onClick={() => setEnabled(platform, !isEnabled(platform))}
-                title={
-                  isConnected
-                    ? on
-                      ? `Stop posting to ${PLATFORM_LABEL[platform]}`
-                      : `Include ${PLATFORM_LABEL[platform]} in this post`
-                    : `Connect ${PLATFORM_LABEL[platform]} in Settings first`
-                }
-              >
-                <span className={`platform-badge platform-${platform}`}>{PLATFORM_LABEL[platform]}</span>
-                <span className="platform-toggle-state">{isConnected ? (on ? 'posting' : 'skipped') : 'not connected'}</span>
-              </button>
-            )
-          })}
-        </div>
-      </section>
-
-      {/* 4 — per-platform options */}
-      <section className="platform-grid">
-        <PlatformCard
-          platform="youtube"
-          account={accountFor('youtube')}
-          enabled={youtube.enabled}
-          onEnabled={(value) => setYoutube((state) => ({ ...state, enabled: value }))}
-          onSetup={props.onOpenSettings}
-        >
-          <Field label="Visibility">
-            <select className="input" value={youtube.privacy} onChange={(event) => setYoutube((state) => ({ ...state, privacy: event.target.value }))}>
-              <option value="public">Public</option>
-              <option value="unlisted">Unlisted</option>
-              <option value="private">Private</option>
-            </select>
-          </Field>
-          <Toggle
-            checked={youtube.madeForKids}
-            onChange={(value) => setYoutube((state) => ({ ...state, madeForKids: value }))}
-            label="Made for kids"
-            hint="YouTube requires this flag; leave off for normal gaming clips."
-          />
-        </PlatformCard>
-
-        <PlatformCard
-          platform="tiktok"
-          account={accountFor('tiktok')}
-          enabled={tiktok.enabled}
-          onEnabled={(value) => setTiktok((state) => ({ ...state, enabled: value }))}
-          onSetup={props.onOpenSettings}
-        >
-          <Field label="Who can watch">
-            <select className="input" value={tiktok.privacy} onChange={(event) => setTiktok((state) => ({ ...state, privacy: event.target.value }))}>
-              <option value="public">Everyone</option>
-              <option value="friends">Friends only</option>
-              <option value="private">Only me</option>
-            </select>
-          </Field>
-          <Field label="Cover frame (seconds into the clip)">
+          <Field label="YouTube title" hint="Empty = the first caption line is used.">
             <input
               className="input"
-              type="number"
-              min={0}
-              max={600}
-              value={tiktok.coverSec}
-              onChange={(event) => setTiktok((state) => ({ ...state, coverSec: Number(event.target.value) }))}
+              value={defaults.title}
+              onChange={(event) => setDefaults((prev) => ({ ...prev, title: event.target.value }))}
+              placeholder="Defaults to the caption"
+              maxLength={100}
             />
           </Field>
-          <div className="stack tight">
-            <Toggle checked={tiktok.comments} onChange={(value) => setTiktok((state) => ({ ...state, comments: value }))} label="Allow comments" />
-            <Toggle checked={tiktok.duet} onChange={(value) => setTiktok((state) => ({ ...state, duet: value }))} label="Allow duets" />
-            <Toggle checked={tiktok.stitch} onChange={(value) => setTiktok((state) => ({ ...state, stitch: value }))} label="Allow stitches" />
-          </div>
-        </PlatformCard>
-
-        <PlatformCard
-          platform="instagram"
-          account={accountFor('instagram')}
-          enabled={instagram.enabled}
-          onEnabled={(value) => setInstagram((state) => ({ ...state, enabled: value }))}
-          onSetup={props.onOpenSettings}
-        >
-          <Toggle
-            checked={instagram.shareToFeed}
-            onChange={(value) => setInstagram((state) => ({ ...state, shareToFeed: value }))}
-            label="Also share to the feed"
-          />
-          <Toggle
-            checked={instagram.ownUrl}
-            onChange={(value) => setInstagram((state) => ({ ...state, ownUrl: value }))}
-            label="Use my own public video link"
-            hint={
-              settings.instagramHostMode === 'catbox' && settings.instagramCatboxOptIn
-                ? 'Off = the clip is uploaded to catbox.moe so Instagram can fetch it.'
-                : 'Off = Instagram posting is blocked until you enable hosting or paste a link.'
-            }
-          />
-          {instagram.ownUrl ? (
-            <Field label="Public HTTPS link to the video">
-              <input
-                className="input"
-                value={instagram.videoUrl}
-                onChange={(event) => setInstagram((state) => ({ ...state, videoUrl: event.target.value }))}
-                placeholder="https://…/clip.mp4"
-                spellCheck={false}
-              />
-            </Field>
-          ) : null}
-        </PlatformCard>
+          <Field label="YouTube tags" hint="Comma separated.">
+            <input
+              className="input"
+              value={defaults.tags}
+              onChange={(event) => setDefaults((prev) => ({ ...prev, tags: event.target.value }))}
+              placeholder="shorts, clutch"
+            />
+          </Field>
+        </div>
       </section>
 
       <div className="publish-bar">
@@ -480,128 +362,73 @@ export function PublishView(props: PublishViewProps): ReactNode {
           {issues.length > 0 ? (
             <span className="text-warn small">{issues[0]}</span>
           ) : (
-            <span className="muted small">
-              Posting to {targets.map((target) => PLATFORM_LABEL[target.platform]).join(', ')} — each platform gets its own job.
-            </span>
+            <div className="stack tight">
+              <span className="muted small">
+                {selected.length} clip{selected.length === 1 ? '' : 's'} × {activePlatforms.length} platform
+                {activePlatforms.length === 1 ? '' : 's'} = <strong>{uploads} uploads</strong>
+                {fullUploads > 0 ? ` (${shortUploads} shorts + ${fullUploads} full)` : ''} · about {shortDuration(etaSeconds)}
+              </span>
+            </div>
           )}
         </div>
-        <Button variant="primary" onClick={() => void submit()} disabled={posting || issues.length > 0}>
-          {posting ? 'Queueing…' : `Post to ${targets.length} platform${targets.length === 1 ? '' : 's'}`}
+        <Button variant="primary" onClick={() => void publish()} disabled={publishing || issues.length > 0}>
+          {publishing ? 'Queueing…' : `Publish ${selected.length} clip${selected.length === 1 ? '' : 's'}`}
         </Button>
       </div>
 
-      {/* uploads */}
-      <section className="card" ref={uploadsRef}>
-        <header className="card-head">
-          <div>
-            <h2>Uploads</h2>
-            <p className="muted small">One job per platform. Cancel or retry any of them.</p>
-          </div>
-          <Button size="sm" variant="ghost" onClick={props.onClearJobs} disabled={activeJobs.length === jobs.length}>
-            Clear finished
-          </Button>
-        </header>
-        {jobs.length === 0 ? (
-          <p className="muted small">Nothing uploading yet.</p>
-        ) : (
+      {running.length > 0 || waiting.length > 0 ? (
+        <section className="card">
+          <header className="card-head">
+            <div>
+              <h2>Working now</h2>
+              <p className="muted small">
+                {running.length} upload{running.length === 1 ? '' : 's'} in the queue
+                {waiting.length > 0 ? ` · ${waiting.length} waiting for a platform pause to end` : ''}.
+              </p>
+            </div>
+            <Button size="sm" variant="ghost" onClick={props.onRefreshBatches}>
+              Refresh
+            </Button>
+          </header>
           <div className="job-list">
-            {[...activeJobs, ...finishedJobs].map((job) => (
-              <PublishJobRow key={job.id} job={job} onCancel={() => props.onCancelJob(job.id)} onRetry={() => props.onRetryJob(job.id)} />
+            {running.slice(0, 6).map((job) => (
+              <div key={job.id} className="publish-job is-active">
+                <span className={`platform-badge platform-${job.platform}`}>{PLATFORM_LABEL[job.platform]}</span>
+                {job.format === 'full' ? <span className="tag">full</span> : null}
+                <div className="publish-job-main">
+                  <div className="publish-job-title">{job.clipLabel ?? job.fileName}</div>
+                  <div className="muted small">{job.phase}</div>
+                  <Progress value={job.progress} />
+                </div>
+                <Button size="sm" variant="ghost" onClick={() => void api.publish.cancel(job.id)}>
+                  cancel
+                </Button>
+              </div>
             ))}
           </div>
-        )}
-      </section>
+        </section>
+      ) : null}
+
+      {props.batches.length > 0 && batchPreviews.length === 0 ? <Spinner label="Loading batches…" /> : null}
+
+      <BatchesView
+        batches={batches}
+        jobs={jobs}
+        onVerify={(id) => props.onVerifyBatch(id)}
+        onExportLog={(id) => props.onExportLog(id)}
+        onRetryFailed={(id) => props.onRetryFailed(id)}
+        onCancelWaiting={(id) => props.onCancelBatch(id)}
+        onOpenPost={(url) => void api.openExternal(url)}
+        onRefresh={props.onRefreshBatches}
+      />
 
       <PublishPosts
-        posts={posts}
+        posts={props.posts}
         accounts={accounts}
         onRefresh={props.onRefreshMetrics}
         onRemove={props.onRemovePost}
-        onOpen={(url) => void window.api.openExternal(url)}
+        onOpen={(url) => void api.openExternal(url)}
       />
     </div>
   )
 }
-
-function PlatformCard(props: {
-  platform: SocialPlatform
-  account?: AccountState
-  enabled: boolean
-  onEnabled: (value: boolean) => void
-  onSetup: () => void
-  children: ReactNode
-}): ReactNode {
-  const { platform, account } = props
-  const isConnected = Boolean(account?.connected)
-  return (
-    <section className={`card platform-card ${props.enabled && isConnected ? 'is-on' : ''}`}>
-      <header className="platform-head">
-        <label className="platform-enable">
-          <input type="checkbox" checked={props.enabled && isConnected} disabled={!isConnected} onChange={(event) => props.onEnabled(event.target.checked)} />
-          <span className={`platform-badge platform-${platform}`}>{PLATFORM_LABEL[platform]}</span>
-        </label>
-        {isConnected ? <Pill tone="ok">connected</Pill> : <Pill tone="muted">not connected</Pill>}
-      </header>
-      {isConnected ? (
-        <>
-          <div className="muted small">
-            {account?.displayName ?? 'account'}
-            {account?.accountId ? ` · ${account.accountId.slice(0, 18)}` : ''}
-          </div>
-          <div className="platform-fields">{props.children}</div>
-          {account?.note ? <p className="muted xs">{account.note}</p> : null}
-        </>
-      ) : (
-        <div className="stack">
-          <p className="muted small">
-            {account?.configured ? 'Credentials are saved — connect the account.' : 'Add your developer app credentials in Settings to enable this platform.'}
-          </p>
-          <Button size="sm" variant="subtle" onClick={props.onSetup}>
-            {account?.configured ? 'Set up in Settings' : 'Add credentials'}
-          </Button>
-        </div>
-      )}
-      {account?.error ? <p className="small text-bad">{account.error}</p> : null}
-    </section>
-  )
-}
-
-function PublishJobRow(props: { job: PublishJob; onCancel: () => void; onRetry: () => void }): ReactNode {
-  const { job } = props
-  const active = ['queued', 'uploading', 'processing'].includes(job.status)
-  return (
-    <div className={`publish-job ${active ? 'is-active' : ''}`}>
-      <span className={`platform-badge platform-${job.platform}`}>{PLATFORM_LABEL[job.platform]}</span>
-      <div className="publish-job-main">
-        <div className="publish-job-title" title={job.fileName}>
-          {job.fileName}
-        </div>
-        <div className="muted small">
-          {job.phase}
-          {job.error ? <span className="text-bad"> — {job.error}</span> : null}
-          {job.postUrl ? (
-            <>
-              {' · '}
-              <button type="button" className="link" onClick={() => void window.api.openExternal(job.postUrl as string)}>
-                open post
-              </button>
-            </>
-          ) : null}
-        </div>
-        {active ? <Progress value={job.progress} /> : null}
-      </div>
-      <div className="publish-job-actions">
-        {active ? (
-          <Button size="sm" variant="ghost" onClick={props.onCancel}>
-            cancel
-          </Button>
-        ) : (
-          <Button size="sm" variant="subtle" onClick={props.onRetry}>
-            retry
-          </Button>
-        )}
-      </div>
-    </div>
-  )
-}
-

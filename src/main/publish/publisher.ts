@@ -1,45 +1,81 @@
 /**
- * Publish queue: one job per platform, uploads through the adapters, writes a
- * PostRecord on success and refreshes analytics on demand.
+ * Publish queue.
+ *
+ * A batch is a list of clips (one per marker, or a chosen file) × the platforms
+ * the user enabled. Each clip is exported once through the clip queue and then
+ * uploaded platform by platform, paced by `limits.mts` (YouTube's daily upload
+ * quota is the real constraint), recorded in `PostRecord`s and confirmed later
+ * by `verifyBatch`.
  */
 import { randomUUID } from 'node:crypto'
-import { stat } from 'node:fs/promises'
+import { stat, writeFile } from 'node:fs/promises'
 import type {
+  BatchView,
+  ClipDraftInput,
+  ClipFormat,
+  ClipFormatChoice,
+  ClipSpec,
+  Job,
+  JobOutput,
   MediaCheck,
-  PostMetrics,
-  PostRecord,
+  PublishBatch,
+  PublishBatchRequest,
   PublishJob,
   PublishPrivacy,
   PublishRequest,
   PublishSource,
   PublishTargetInput,
+  PostMetrics,
+  PostRecord,
   SocialPlatform
 } from '@shared/types'
 import { uploadToCatbox } from '@core/publish/catbox.mts'
 import { targetIssues } from '@core/publish/plans.mts'
+import { ACTIVE_PUBLISH_STATUSES, batchLogCsv, describeSummary, summariseJobs } from '@core/publish/batch.mts'
+import { decideUpload, isQuotaError, nextQuotaReset, type LimitDecision } from '@core/publish/limits.mts'
+import { clipFormatIssues, planUploads } from '@core/publish/clips.mts'
 import { probeMedia } from '@core/exporter.mts'
 import type { ToolPaths } from '@core/tools.mts'
 import type { Store } from '../store'
 import type { AccountsLike } from './accounts'
 
+/** The slice of the clip queue the publisher uses. */
+export interface ClipExporter {
+  enqueueOne(spec: ClipSpec, opts: { vertical: boolean; keepSource?: boolean }): Job
+  waitForCompletion(jobId: string): Promise<Job>
+  get(jobId: string): Job | undefined
+}
+
 export interface PublisherDeps {
   store: Store
   accounts: AccountsLike
   tools: () => Promise<ToolPaths>
+  clips: ClipExporter
   emitJob: (job: PublishJob) => void
   emitPosts: (posts: PostRecord[]) => void
   toast: (kind: 'info' | 'success' | 'error', message: string) => void
   mock?: boolean
 }
 
-const ACTIVE: PublishJob['status'][] = ['queued', 'uploading', 'processing']
 const PLATFORMS: SocialPlatform[] = ['youtube', 'tiktok', 'instagram']
+
+const sleepMs = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function fileNameOf(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path
+}
 
 export class Publisher {
   private controllers = new Map<string, AbortController>()
   private running = false
 
   constructor(private deps: PublisherDeps) {}
+
+  // ---------------------------------------------------------------- reading
 
   jobs(): PublishJob[] {
     return [...this.deps.store.state.publishJobs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -49,7 +85,22 @@ export class Publisher {
     return [...this.deps.store.state.posts].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
   }
 
-  /** Finished clip exports that can be published. */
+  batchJobs(batchId: string): PublishJob[] {
+    return this.jobs()
+      .filter((job) => job.batchId === batchId)
+      .sort((a, b) => (a.clipIndex ?? 0) - (b.clipIndex ?? 0) || a.platform.localeCompare(b.platform))
+  }
+
+  batches(): BatchView[] {
+    return [...this.deps.store.state.publishBatches]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((batch) => {
+        const jobs = this.batchJobs(batch.id)
+        return { batch, summary: summariseJobs(jobs), jobs }
+      })
+  }
+
+  /** Finished clip exports (the "choose a file" path and older batches). */
   sources(): PublishSource[] {
     if (this.deps.mock) {
       const now = new Date().toISOString()
@@ -60,17 +111,7 @@ export class Publisher {
           kind: 'vertical',
           width: 1080,
           height: 1920,
-          durationSec: 45,
-          createdAt: now,
-          vodTitle: 'Ranked grind to Diamond'
-        },
-        {
-          path: 'C:\\Users\\you\\Videos\\StreamVODManager\\teststreamer_2026-11-20_source.mp4',
-          fileName: 'teststreamer_2026-11-20_00-12-30_insane clutch.mp4',
-          kind: 'source',
-          width: 1920,
-          height: 1080,
-          durationSec: 45,
+          durationSec: 30,
           createdAt: now,
           vodTitle: 'Ranked grind to Diamond'
         }
@@ -81,7 +122,7 @@ export class Publisher {
       for (const output of job.outputs ?? []) {
         out.push({
           path: output.path,
-          fileName: output.path.split(/[\\/]/).pop() ?? output.path,
+          fileName: fileNameOf(output.path),
           kind: output.kind,
           width: output.width,
           height: output.height,
@@ -96,7 +137,7 @@ export class Publisher {
 
   /** ffprobe-based pre-flight so the composer can warn about framing and length. */
   async checkFile(path: string): Promise<MediaCheck> {
-    if (this.deps.mock) return { width: 1080, height: 1920, durationSec: 45, vertical: true, warnings: [] }
+    if (this.deps.mock) return { width: 1080, height: 1920, durationSec: 30, vertical: true, warnings: [] }
     const tools = await this.deps.tools()
     if (!tools.ffprobe) throw new Error('ffprobe is missing — open Settings → Tools and download the tools again.')
     const info = await probeMedia(tools.ffprobe, path)
@@ -105,6 +146,8 @@ export class Publisher {
     if (!vertical) warnings.push('This file is landscape — Shorts, Reels and TikTok expect a 9:16 video.')
     return { width: info.width, height: info.height, durationSec: info.durationSec, vertical, warnings }
   }
+
+  // --------------------------------------------------------------- enqueue
 
   private normaliseTarget(target: PublishTargetInput): PublishTargetInput {
     const privacy: PublishPrivacy =
@@ -119,47 +162,126 @@ export class Publisher {
     }
   }
 
-  async enqueue(request: PublishRequest): Promise<PublishJob[]> {
-    const targets = (request.targets ?? []).filter((target) => target.enabled).map((target) => this.normaliseTarget(target))
-    if (targets.length === 0) throw new Error('Enable at least one platform.')
-    if (!this.deps.mock) {
-      const info = await stat(request.filePath).catch(() => null)
-      if (!info?.isFile()) throw new Error('The selected clip file does not exist any more.')
+  private async assertClipUsable(clip: ClipDraftInput, index: number): Promise<void> {
+    const label = clip.label || `clip ${index + 1}`
+    if (!clip.clipSpec && !clip.filePath) throw new Error(`${label}: no video source (no marker window and no file).`)
+    const choice = clip.filePath ? 'full' : (clip.formats ?? 'shorts')
+    const formatIssues = clipFormatIssues(choice, clip.targets.map((target) => target.platform))
+    if (formatIssues.length > 0) throw new Error(`${label}: ${formatIssues[0]}`)
+    if (clip.filePath && !this.deps.mock) {
+      const info = await stat(clip.filePath).catch(() => null)
+      if (!info?.isFile()) throw new Error(`${label}: the file no longer exists (${clip.filePath}).`)
     }
-    for (const target of targets) {
+    if (!Array.isArray(clip.targets) || clip.targets.length === 0) throw new Error(`${label}: no platform selected.`)
+    for (const target of clip.targets) {
       const issues = targetIssues(target, true)
-      if (issues.length > 0) throw new Error(`${target.platform}: ${issues[0]}`)
+      if (issues.length > 0) throw new Error(`${label} · ${target.platform}: ${issues[0]}`)
       const account = this.deps.accounts.list().find((state) => state.platform === target.platform)
-      if (!account?.connected) throw new Error(`Connect your ${target.platform} account first (Settings → Publishing accounts).`)
+      if (!account?.connected) throw new Error(`${label}: connect your ${target.platform} account first (Settings → Publishing accounts).`)
+    }
+  }
+
+  /**
+   * Queues every clip × platform as one batch. Nothing is queued if any clip is
+   * invalid, so a batch is always complete.
+   */
+  async enqueueBatch(request: PublishBatchRequest): Promise<{ batch: PublishBatch; jobs: PublishJob[] }> {
+    const clips = (request.clips ?? []).filter((clip) => clip && Array.isArray(clip.targets) && clip.targets.length > 0)
+    if (clips.length === 0) throw new Error('Select at least one clip and one platform.')
+    for (const [index, clip] of clips.entries()) await this.assertClipUsable(clip, index)
+
+    const createdAt = new Date().toISOString()
+    const platforms = new Set<SocialPlatform>()
+    let jobCount = 0
+    const planned: Array<{
+      clip: ClipDraftInput
+      clipIndex: number
+      choice: ClipFormatChoice
+      uploads: Array<{ format: ClipFormat; target: PublishTargetInput }>
+    }> = []
+    clips.forEach((clip, clipIndex) => {
+      const targets = clip.targets.filter((target) => target.enabled !== false).map((target) => this.normaliseTarget(target))
+      if (targets.length === 0) return
+      // A chosen file is published as it is; a marker clip follows its format choice.
+      const choice: ClipFormatChoice = clip.filePath ? 'full' : (clip.formats ?? 'shorts')
+      const byPlatform = new Map(targets.map((target) => [target.platform, target]))
+      const uploads = planUploads(choice, targets.map((target) => target.platform)).map((plan) => ({
+        format: plan.format,
+        target: byPlatform.get(plan.platform) as PublishTargetInput
+      }))
+      for (const target of targets) platforms.add(target.platform)
+      jobCount += uploads.length
+      planned.push({ clip, clipIndex, choice, uploads })
+    })
+    if (planned.length === 0) throw new Error('Select at least one platform for the selected clips.')
+
+    const batch: PublishBatch = {
+      id: randomUUID(),
+      createdAt,
+      label: request.label?.trim() || `${clips.length} clip${clips.length === 1 ? '' : 's'}`,
+      clipCount: planned.length,
+      jobCount,
+      platforms: [...platforms]
     }
 
-    const fileName = request.filePath.split(/[\\/]/).pop() ?? request.filePath
-    const created = targets.map((target) => {
-      const job: PublishJob = {
-        id: randomUUID(),
-        platform: target.platform,
-        filePath: request.filePath,
-        fileName,
-        caption: target.caption,
-        target,
-        status: 'queued',
-        progress: 0,
-        phase: 'queued',
-        createdAt: new Date().toISOString()
+    const jobs: PublishJob[] = []
+    for (const entry of planned) {
+      for (const upload of entry.uploads) {
+        const job: PublishJob = {
+          id: randomUUID(),
+          platform: upload.target.platform,
+          filePath: entry.clip.filePath ?? '',
+          fileName: entry.clip.filePath ? fileNameOf(entry.clip.filePath) : entry.clip.label,
+          caption: upload.target.caption,
+          target: upload.target,
+          status: 'queued',
+          progress: 0,
+          phase: 'queued',
+          createdAt,
+          batchId: batch.id,
+          batchLabel: batch.label,
+          clipIndex: entry.clipIndex,
+          clipLabel: entry.clip.label,
+          clipSpec: entry.clip.clipSpec,
+          format: upload.format,
+          clipFormats: entry.choice,
+          attempts: 0
+        }
+        jobs.push(job)
       }
-      this.deps.store.state.publishJobs.push(job)
-      this.deps.emitJob(job)
-      return job
-    })
+    }
+
+    this.deps.store.state.publishBatches.unshift(batch)
+    this.deps.store.state.publishJobs.push(...jobs)
+    for (const job of jobs) this.deps.emitJob(job)
     this.deps.store.touch()
+    void this.deps.store.persist()
     void this.pump()
-    return created
+    return { batch, jobs }
   }
+
+  /** Single-clip shortcut kept for the "choose a file" flow. */
+  async enqueue(request: PublishRequest): Promise<PublishJob[]> {
+    const { jobs } = await this.enqueueBatch({
+      label: `1 clip · ${fileNameOf(request.filePath)}`,
+      clips: [
+        {
+          key: request.filePath,
+          filePath: request.filePath,
+          label: fileNameOf(request.filePath),
+          targets: request.targets.filter((target) => target.enabled !== false)
+        }
+      ]
+    })
+    return jobs
+  }
+
+  // ---------------------------------------------------------------- control
 
   cancel(id: string): void {
     const job = this.deps.store.state.publishJobs.find((item) => item.id === id)
     if (!job) return
-    if (ACTIVE.includes(job.status)) {
+    if (ACTIVE_PUBLISH_STATUSES.includes(job.status)) {
       this.controllers.get(id)?.abort()
       this.update(job, { phase: 'cancelling…' })
     } else if (job.status === 'queued') {
@@ -167,15 +289,51 @@ export class Publisher {
     }
   }
 
+  cancelWaiting(batchId: string): PublishJob[] {
+    for (const job of this.batchJobs(batchId)) {
+      if (job.status === 'queued') this.update(job, { status: 'cancelled', phase: 'cancelled', finishedAt: new Date().toISOString() })
+    }
+    void this.deps.store.persist()
+    return this.batchJobs(batchId)
+  }
+
   retry(id: string): void {
     const job = this.deps.store.state.publishJobs.find((item) => item.id === id)
-    if (!job || ACTIVE.includes(job.status)) return
-    this.update(job, { status: 'queued', phase: 'queued', progress: 0, error: undefined, finishedAt: undefined })
+    if (!job || ACTIVE_PUBLISH_STATUSES.includes(job.status)) return
+    this.update(job, {
+      status: 'queued',
+      phase: 'queued',
+      progress: 0,
+      error: undefined,
+      finishedAt: undefined,
+      deferredUntil: undefined,
+      verified: undefined,
+      verifyNote: undefined
+    })
     void this.pump()
   }
 
+  retryFailed(batchId: string): PublishJob[] {
+    for (const job of this.batchJobs(batchId)) {
+      if (job.status === 'failed') {
+        this.update(job, {
+          status: 'queued',
+          phase: 'queued',
+          progress: 0,
+          error: undefined,
+          finishedAt: undefined,
+          deferredUntil: undefined
+        })
+      }
+    }
+    void this.pump()
+    return this.batchJobs(batchId)
+  }
+
   clearFinished(): PublishJob[] {
-    this.deps.store.state.publishJobs = this.deps.store.state.publishJobs.filter((job) => ACTIVE.includes(job.status))
+    this.deps.store.state.publishJobs = this.deps.store.state.publishJobs.filter((job) => ACTIVE_PUBLISH_STATUSES.includes(job.status))
+    const liveBatches = new Set(this.deps.store.state.publishJobs.map((job) => job.batchId).filter(Boolean))
+    this.deps.store.state.publishBatches = this.deps.store.state.publishBatches.filter((batch) => liveBatches.has(batch.id))
     void this.deps.store.persist()
     return this.jobs()
   }
@@ -187,10 +345,104 @@ export class Publisher {
     return this.posts()
   }
 
-  private update(job: PublishJob, patch: Partial<PublishJob>): void {
-    Object.assign(job, patch)
-    this.deps.emitJob(job)
-    this.deps.store.touch()
+  // ------------------------------------------------------------ verify + log
+
+  /** Re-queries each platform for the batch's post ids. */
+  async verifyBatch(batchId: string): Promise<PublishJob[]> {
+    const jobs = this.batchJobs(batchId).filter((job) => job.status === 'posted' && job.postId)
+    if (jobs.length === 0) return this.batchJobs(batchId)
+
+    if (this.deps.mock) {
+      const checkedAt = new Date().toISOString()
+      for (const job of jobs) this.update(job, { verified: true, verifiedAt: checkedAt, verifyNote: 'confirmed (mock post)' })
+      const summary = summariseJobs(this.batchJobs(batchId))
+      this.deps.toast('success', `Verification: ${summary.verified}/${summary.posted} posts confirmed`)
+      return this.batchJobs(batchId)
+    }
+
+    for (const platform of PLATFORMS) {
+      const platformJobs = jobs.filter((job) => job.platform === platform)
+      if (platformJobs.length === 0) continue
+      const adapter = this.deps.accounts.adapter(platform)
+      if (!adapter.verifyPosts) {
+        for (const job of platformJobs) {
+          this.update(job, { verified: false, verifiedAt: new Date().toISOString(), verifyNote: `${platform} cannot be verified from the app` })
+        }
+        continue
+      }
+      try {
+        const { creds, token } = await this.deps.accounts.accessToken(platform)
+        const records: PostRecord[] = platformJobs.map((job) => ({
+          id: job.id,
+          platform,
+          postId: job.postId as string,
+          caption: job.caption,
+          fileName: job.fileName,
+          filePath: job.filePath,
+          publishedAt: job.finishedAt ?? job.createdAt,
+          postUrl: job.postUrl
+        }))
+        const results = await adapter.verifyPosts(creds, token, records)
+        const checkedAt = new Date().toISOString()
+        for (const job of platformJobs) {
+          const result = job.postId ? results.get(job.postId) : undefined
+          this.update(job, {
+            verified: Boolean(result?.ok),
+            verifiedAt: checkedAt,
+            verifyNote: result?.ok ? result.note : (result?.note ?? 'the platform did not return this post'),
+            ...(result?.url && !job.postUrl ? { postUrl: result.url } : {})
+          })
+        }
+      } catch (err) {
+        const text = messageOf(err)
+        for (const job of platformJobs) {
+          this.update(job, { verified: false, verifiedAt: new Date().toISOString(), verifyNote: text })
+        }
+      }
+    }
+
+    void this.deps.store.persist()
+    const summary = summariseJobs(this.batchJobs(batchId))
+    this.deps.toast(
+      summary.verified >= summary.posted && summary.posted > 0 ? 'success' : 'error',
+      `Verification: ${summary.verified}/${summary.posted} posts confirmed`
+    )
+    return this.batchJobs(batchId)
+  }
+
+  async exportBatchLog(batchId: string, targetPath: string): Promise<string> {
+    const batch = this.deps.store.state.publishBatches.find((item) => item.id === batchId)
+    if (!batch) throw new Error('Batch not found')
+    const csv = batchLogCsv(batch, this.batchJobs(batchId))
+    await writeFile(targetPath, csv, 'utf8')
+    return targetPath
+  }
+
+  // ------------------------------------------------------------------ queue
+
+  /** Kicks the queue; called at start-up so yesterday's deferred clips resume. */
+  start(): void {
+    void this.pump()
+  }
+
+  /**
+   * No local cap: the queue runs until a platform answers with a quota or
+   * rate-limit error, which sets `publishPauses` until the next midnight.
+   */
+  private decide(job: PublishJob): LimitDecision {
+    return decideUpload({
+      platform: job.platform,
+      now: new Date(),
+      pausedUntil: this.deps.store.state.publishPauses?.[job.platform] ?? null
+    })
+  }
+
+  private isDeferred(job: PublishJob): boolean {
+    return Boolean(job.deferredUntil && new Date(job.deferredUntil).getTime() > Date.now())
+  }
+
+  private deferJob(job: PublishJob, decision: Extract<LimitDecision, { action: 'defer' }>): void {
+    this.update(job, { deferredUntil: decision.until, phase: decision.reason, progress: 0 })
   }
 
   private async pump(): Promise<void> {
@@ -198,30 +450,199 @@ export class Publisher {
     this.running = true
     try {
       for (;;) {
-        const next = this.jobs()
-          .filter((job) => job.status === 'queued')
-          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0]
-        if (!next) break
-        await this.run(next)
+        const queued = this.jobs().filter((job) => job.status === 'queued')
+        const runnable = queued.filter((job) => !this.isDeferred(job))
+        if (runnable.length === 0) break
+        runnable.sort((a, b) => (a.clipIndex ?? 0) - (b.clipIndex ?? 0) || a.createdAt.localeCompare(b.createdAt))
+        const job = runnable[0]
+        if (!job) break
+
+        const decision = this.decide(job)
+        if (decision.action === 'defer') {
+          this.deferJob(job, decision)
+          continue
+        }
+        const ready = await this.ensureExported(job)
+        if (!ready) continue
+        await this.run(job)
       }
     } finally {
       this.running = false
     }
   }
 
+  private siblingJobs(job: PublishJob): PublishJob[] {
+    return this.deps.store.state.publishJobs.filter(
+      (item) => item.batchId === job.batchId && item.clipIndex === job.clipIndex
+    )
+  }
+
+  /** Assigns each variant's file to the jobs that asked for it. */
+  private assignClipFiles(job: PublishJob, outputs: JobOutput[]): void {
+    const vertical = outputs.find((output) => output.kind === 'vertical')
+    const source = outputs.find((output) => output.kind === 'source')
+    for (const sibling of this.siblingJobs(job)) {
+      const wantsShort = (sibling.format ?? 'shorts') === 'shorts'
+      const chosen = wantsShort ? (vertical ?? source) : (source ?? vertical)
+      if (!chosen) continue
+      this.update(sibling, {
+        filePath: chosen.path,
+        fileName: fileNameOf(chosen.path),
+        status: 'queued',
+        phase: 'queued',
+        progress: 30
+      })
+    }
+  }
+
+  /** Fake clip outputs for the mock flow. */
+  private mockClipOutputs(job: PublishJob): JobOutput[] {
+    const base = `C:\\Users\\you\\Videos\\StreamVODManager\\mock-clip-${(job.clipIndex ?? 0) + 1}`
+    const siblings = this.siblingJobs(job)
+    const outputs: JobOutput[] = []
+    if (siblings.some((sibling) => (sibling.format ?? 'shorts') === 'shorts')) {
+      outputs.push({ path: `${base}-short.mp4`, kind: 'vertical', sizeBytes: 18_000_000, durationSec: 30, width: 1080, height: 1920 })
+    }
+    if (siblings.some((sibling) => (sibling.format ?? 'shorts') === 'full')) {
+      outputs.push({ path: `${base}-full.mp4`, kind: 'source', sizeBytes: 24_000_000, durationSec: 30, width: 1920, height: 1080 })
+    }
+    return outputs
+  }
+
+  /**
+   * Makes sure the clip's jobs have their files: finished files are used as-is,
+   * and a marker clip is exported once — producing the 9:16 render, the
+   * landscape cut, or both, depending on what its jobs asked for.
+   */
+  private async ensureExported(job: PublishJob): Promise<boolean> {
+    const siblings = this.siblingJobs(job)
+
+    if (job.filePath) {
+      if (this.deps.mock) return true
+      const info = await stat(job.filePath).catch(() => null)
+      if (info?.isFile()) return true
+      if (!job.clipSpec) {
+        this.failClip(job, `The clip file is missing (${job.filePath}).`)
+        return false
+      }
+      // A previous export's file vanished: clear it and export again.
+      for (const sibling of siblings) this.update(sibling, { filePath: '' })
+    }
+
+    if (!job.clipSpec) {
+      this.failClip(job, 'This clip has no marker window or file to export from.')
+      return false
+    }
+
+    const needsShort = siblings.some((sibling) => (sibling.format ?? 'shorts') === 'shorts')
+    const needsFull = siblings.some((sibling) => (sibling.format ?? 'shorts') === 'full')
+
+    for (const sibling of siblings) {
+      this.update(sibling, { status: 'exporting', phase: 'exporting clip', progress: Math.max(sibling.progress, 2) })
+    }
+
+    if (this.deps.mock) {
+      await sleepMs(250)
+      this.assignClipFiles(job, this.mockClipOutputs(job))
+      return true
+    }
+
+    try {
+      const clipJob = this.deps.clips.enqueueOne(job.clipSpec, {
+        vertical: needsShort,
+        keepSource: needsFull
+      })
+      const finished = await this.watchClipExport(clipJob.id, siblings)
+      if (finished.status !== 'done') {
+        this.failClip(job, finished.error ?? 'The clip export was interrupted.')
+        return false
+      }
+      if (finished.outputs.length === 0) {
+        this.failClip(job, 'The clip export produced no file.')
+        return false
+      }
+      this.assignClipFiles(job, finished.outputs)
+      return true
+    } catch (err) {
+      this.failClip(job, messageOf(err))
+      return false
+    }
+  }
+
+  /** Waits for one clip export, mirroring its progress onto the batch jobs. */
+  private async watchClipExport(clipJobId: string, siblings: PublishJob[]): Promise<Job> {
+    const box: { value: Job | null } = { value: null }
+    void this.deps.clips.waitForCompletion(clipJobId).then((finished) => {
+      box.value = finished
+    })
+    while (box.value === null) {
+      await sleepMs(700)
+      const current = this.deps.clips.get(clipJobId)
+      if (current && box.value === null) {
+        const percent = Math.min(30, 2 + current.progress * 0.28)
+        for (const sibling of siblings) this.update(sibling, { progress: percent, phase: `exporting clip — ${current.phase}` })
+      }
+    }
+    return box.value
+  }
+
+  private update(job: PublishJob, patch: Partial<PublishJob>): void {
+    Object.assign(job, patch)
+    this.deps.emitJob(job)
+    this.deps.store.touch()
+  }
+
+  /** Marks every job of this clip failed — an export problem, not an upload one. */
+  private failClip(job: PublishJob, reason: string): void {
+    for (const sibling of this.siblingJobs(job)) {
+      this.update(sibling, {
+        status: 'failed',
+        phase: 'clip export failed',
+        error: reason,
+        finishedAt: new Date().toISOString(),
+        deferredUntil: undefined
+      })
+    }
+    this.deps.toast('error', `Clip export failed: ${reason}`)
+  }
+
+  private fail(job: PublishJob, error: string): void {
+    const text = error || 'Upload failed'
+    this.update(job, {
+      status: 'failed',
+      phase: 'failed',
+      error: text,
+      finishedAt: new Date().toISOString(),
+      deferredUntil: undefined
+    })
+    if (isQuotaError(text)) {
+      const until = nextQuotaReset(new Date()).toISOString()
+      this.deps.store.state.publishPauses = { ...(this.deps.store.state.publishPauses ?? {}), [job.platform]: until }
+      for (const other of this.jobs()) {
+        if (other.platform === job.platform && other.status === 'queued') {
+          this.update(other, { deferredUntil: until, phase: `waiting — ${job.platform} rate limit, resuming after 00:00` })
+        }
+      }
+      this.deps.toast('error', `${job.platform} paused until the quota resets: ${text}`)
+    } else {
+      this.deps.toast('error', `Publishing failed: ${text}`)
+    }
+  }
+
   private async run(job: PublishJob): Promise<void> {
     const controller = new AbortController()
     this.controllers.set(job.id, controller)
-    if (this.deps.mock) {
-      await this.simulate(job, controller)
-      this.controllers.delete(job.id)
-      return
-    }
+    this.update(job, { attempts: (job.attempts ?? 0) + 1 })
     try {
+      if (this.deps.mock) {
+        await this.simulate(job, controller)
+        return
+      }
+
       const adapter = this.deps.accounts.adapter(job.platform)
       const { creds, token } = await this.deps.accounts.accessToken(job.platform)
       const info = await stat(job.filePath)
-      this.update(job, { status: 'uploading', phase: 'starting', progress: 1 })
+      this.update(job, { status: 'uploading', phase: 'starting', progress: 32 })
 
       const result = await adapter.publish(
         creds,
@@ -241,11 +662,11 @@ export class Publisher {
                 'Instagram can only publish from a public HTTPS link. Turn on "upload clips to catbox.moe" in Settings, or paste your own link in the Instagram section.'
               )
             }
-            this.update(job, { status: 'uploading', phase: 'uploading the clip to catbox.moe', progress: 3 })
+            this.update(job, { status: 'uploading', phase: 'uploading the clip to catbox.moe', progress: 33 })
             const url = await uploadToCatbox({
               filePath: job.filePath,
               signal: controller.signal,
-              onProgress: (percent) => this.update(job, { progress: 3 + percent * 0.2 })
+              onProgress: (percent) => this.update(job, { progress: 33 + percent * 0.1 })
             })
             this.deps.toast('info', 'Clip uploaded to catbox.moe for Instagram')
             return url
@@ -255,7 +676,7 @@ export class Publisher {
           signal: controller.signal,
           onProgress: (percent, phase, status) => {
             this.update(job, {
-              progress: Math.max(0, Math.min(100, percent)),
+              progress: Math.max(32, Math.min(99, 32 + percent * 0.67)),
               phase,
               ...(status ? { status } : {})
             })
@@ -281,29 +702,67 @@ export class Publisher {
         phase: result.note ?? 'posted',
         postId: result.postId,
         postUrl: result.postUrl,
-        finishedAt: new Date().toISOString()
+        finishedAt: new Date().toISOString(),
+        deferredUntil: undefined
       })
       this.deps.emitPosts(this.posts())
       void this.deps.store.persist()
       this.deps.toast('success', `${adapter.label}: ${result.note ?? 'posted'}`)
     } catch (err) {
-      const messageText = err instanceof Error ? err.message : String(err)
-      const cancelled = controller.signal.aborted || /cancelled/i.test(messageText)
-      this.update(job, {
-        status: cancelled ? 'cancelled' : 'failed',
-        phase: cancelled ? 'cancelled' : 'failed',
-        error: cancelled ? undefined : messageText,
-        finishedAt: new Date().toISOString()
-      })
-      if (!cancelled) this.deps.toast('error', `Publishing failed: ${messageText}`)
-      void this.deps.store.persist()
+      const text = messageOf(err)
+      if (controller.signal.aborted || /cancelled/i.test(text)) {
+        this.update(job, { status: 'cancelled', phase: 'cancelled', finishedAt: new Date().toISOString() })
+      } else {
+        this.fail(job, text)
+      }
     } finally {
       this.controllers.delete(job.id)
       void this.deps.store.persist()
     }
   }
 
-  // ---- analytics ---------------------------------------------------------
+  // ------------------------------------------------------------------- mock
+
+  private async simulate(job: PublishJob, controller: AbortController): Promise<void> {
+    const steps: Array<[PublishJob['status'], string, number]> = [
+      ['uploading', 'uploading the clip', 45],
+      ['uploading', 'uploading the clip', 70],
+      ['processing', 'platform is processing', 90],
+      ['posted', 'posted', 100]
+    ]
+    for (const [status, phase, progress] of steps) {
+      if (controller.signal.aborted) {
+        this.update(job, { status: 'cancelled', phase: 'cancelled', finishedAt: new Date().toISOString() })
+        return
+      }
+      await sleepMs(220)
+      this.update(job, { status, phase, progress })
+    }
+    const record: PostRecord = {
+      id: randomUUID(),
+      platform: job.platform,
+      postId: `mock-${job.platform}-${Date.now()}`,
+      postUrl: mockPostUrl(job.platform),
+      caption: job.target.caption,
+      fileName: job.fileName,
+      filePath: job.filePath,
+      publishedAt: new Date().toISOString()
+    }
+    this.deps.store.state.posts.unshift(record)
+    this.update(job, {
+      status: 'posted',
+      progress: 100,
+      phase: 'posted',
+      postId: record.postId,
+      postUrl: record.postUrl,
+      finishedAt: new Date().toISOString(),
+      deferredUntil: undefined
+    })
+    this.deps.emitPosts(this.posts())
+    this.deps.toast('success', `Mock post created for ${job.platform}`)
+  }
+
+  // --------------------------------------------------------------- analytics
 
   async refreshMetrics(platforms?: SocialPlatform[]): Promise<PostRecord[]> {
     const targets = platforms?.length ? platforms : PLATFORMS
@@ -336,47 +795,13 @@ export class Publisher {
           }
         }
       } catch (err) {
-        const text = err instanceof Error ? err.message : String(err)
+        const text = messageOf(err)
         for (const record of records) record.metricsError = text
       }
     }
     void this.deps.store.persist()
     this.deps.emitPosts(this.posts())
     return this.posts()
-  }
-
-  // ---- mock mode ---------------------------------------------------------
-
-  private async simulate(job: PublishJob, controller: AbortController): Promise<void> {
-    const steps: Array<[PublishJob['status'], string, number]> = [
-      ['uploading', 'uploading the clip', 12],
-      ['uploading', 'uploading the clip', 48],
-      ['uploading', 'uploading the clip', 76],
-      ['processing', 'platform is processing', 92],
-      ['posted', 'posted', 100]
-    ]
-    for (const [status, phase, progress] of steps) {
-      if (controller.signal.aborted) {
-        this.update(job, { status: 'cancelled', phase: 'cancelled', finishedAt: new Date().toISOString() })
-        return
-      }
-      await new Promise((resolve) => setTimeout(resolve, 900))
-      this.update(job, { status, phase, progress })
-    }
-    const record: PostRecord = {
-      id: randomUUID(),
-      platform: job.platform,
-      postId: `mock-${job.platform}-${Date.now()}`,
-      postUrl: mockPostUrl(job.platform),
-      caption: job.target.caption,
-      fileName: job.fileName,
-      filePath: job.filePath,
-      publishedAt: new Date().toISOString()
-    }
-    this.deps.store.state.posts.unshift(record)
-    this.update(job, { status: 'posted', progress: 100, phase: 'posted', postId: record.postId, postUrl: record.postUrl, finishedAt: new Date().toISOString() })
-    this.deps.emitPosts(this.posts())
-    this.deps.toast('success', `Mock post created for ${job.platform}`)
   }
 }
 
@@ -397,3 +822,6 @@ function mockMetrics(post: PostRecord): PostMetrics {
     saves: Math.round(views * 0.006)
   }
 }
+
+/** Kept for callers that only need a short description of a batch. */
+export { describeSummary }

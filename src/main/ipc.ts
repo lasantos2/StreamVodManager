@@ -1,18 +1,25 @@
 /** Every IPC handler. Input is validated here; renderers never touch fs or net. */
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { CH } from '@shared/api'
 import type { Bootstrap, ClipExportRequest, PollResult } from '@shared/api'
 import type {
+  ArchiveDefaults,
+  ArchiveRequest,
   ClipSpec,
   Marker,
+  ClipDraftInput,
+  ClipSettings,
+  PublishBatchRequest,
   PublishPrivacy,
   PublishTargetInput,
   Settings,
   SocialPlatform,
   ToolInfo,
   ToolStatus,
-  Vod
+  Vod,
+  VodArchiveJob
 } from '@shared/types'
 import type { AuthManager } from './twitch/auth'
 import { HelixError, parseVodId } from './twitch/api'
@@ -23,6 +30,7 @@ import type { ToolService } from './toolService'
 import type { AccountsLike } from './publish/accounts'
 import type { EndpointService } from './endpoint'
 import type { Publisher } from './publish/publisher'
+import type { ArchiveService } from './archive'
 import { fetchVodInfo } from '@core/downloader.mts'
 import { normalizeRedirectUri } from '@core/publish/plans.mts'
 import { isMock, MockJobQueue, mockAuth, mockMarkers, mockVods } from './mock'
@@ -36,6 +44,7 @@ export interface IpcDeps {
   mockJobs: MockJobQueue | null
   accounts: AccountsLike
   publisher: Publisher
+  archive: ArchiveService
   endpoint: EndpointService
   getWindow: () => BrowserWindow | null
   defaultOutputDir: string
@@ -101,8 +110,67 @@ function sanitiseTarget(raw: unknown): PublishTargetInput {
   }
 }
 
+/** One saved clip edit, as it arrives from the renderer. */
+function sanitiseClipSettings(raw: unknown): ClipSettings {
+  const input = (raw ?? {}) as Record<string, unknown>
+  const text = (value: unknown, max: number): string | undefined =>
+    typeof value === 'string' ? value.slice(0, max) : undefined
+  const vodId = typeof input.vodId === 'string' ? input.vodId : ''
+  const key = typeof input.key === 'string' ? input.key : ''
+  if (!vodId || !key) throw new Error('A clip setting needs a broadcast and a clip id')
+  const formats = input.formats === 'full' || input.formats === 'both' || input.formats === 'shorts' ? input.formats : undefined
+  return {
+    key,
+    vodId,
+    markerId: text(input.markerId, 200),
+    filePath: text(input.filePath, 2000),
+    title: text(input.title, 200),
+    caption: text(input.caption, 6000),
+    tags: text(input.tags, 500),
+    startSec: input.startSec === undefined ? undefined : Math.max(0, Math.round(Number(input.startSec) || 0)),
+    endSec: input.endSec === undefined ? undefined : Math.max(0, Math.round(Number(input.endSec) || 0)),
+    formats,
+    updatedAt: new Date().toISOString()
+  }
+}
+
+/** One clip of a publish batch: a marker window to export, or an existing file. */
+function sanitiseClip(raw: unknown): ClipDraftInput {
+  const input = (raw ?? {}) as Record<string, unknown>
+  const text = (value: unknown, max: number): string => (typeof value === 'string' ? value.slice(0, max) : '')
+  const targets = Array.isArray(input.targets) ? input.targets.map((target) => sanitiseTarget(target)) : []
+
+  const spec = (input.clipSpec ?? null) as Record<string, unknown> | null
+  const clipSpec: ClipSpec | undefined =
+    spec && typeof spec === 'object' && typeof spec.vodId === 'string' && spec.vodId
+      ? {
+          markerId: String(spec.markerId ?? ''),
+          vodId: String(spec.vodId),
+          title: String(spec.title ?? '').slice(0, 200),
+          startSec: Math.max(0, Math.round(Number(spec.startSec) || 0)),
+          endSec: Math.max(1, Math.round(Number(spec.endSec) || 0))
+        }
+      : undefined
+
+  const filePath = typeof input.filePath === 'string' && input.filePath.trim() ? input.filePath : undefined
+  if (!clipSpec && !filePath) throw new Error('Every clip needs a marker window or a file')
+  const formats =
+    input.formats === 'full' || input.formats === 'both' || input.formats === 'shorts' ? input.formats : undefined
+
+  return {
+    key: text(input.key, 200) || clipSpec?.markerId || filePath || '',
+    markerId: clipSpec?.markerId,
+    vodId: clipSpec?.vodId,
+    label: text(input.label, 120),
+    clipSpec,
+    filePath,
+    formats,
+    targets
+  }
+}
+
 export function registerIpc(deps: IpcDeps): void {
-  const { store, auth, api, jobs, tools, mockJobs, accounts, publisher, endpoint, toast } = deps
+  const { store, auth, api, jobs, tools, mockJobs, accounts, publisher, archive, endpoint, toast } = deps
   const win = (): BrowserWindow | null => deps.getWindow()
 
   const on = <T>(channel: string, handler: (...args: unknown[]) => Promise<T>): void => {
@@ -114,6 +182,12 @@ export function registerIpc(deps: IpcDeps): void {
     const owner = win()
     const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
     return result.canceled || !result.filePaths[0] ? null : result.filePaths[0]
+  }
+
+  const saveDialog = async (options: Electron.SaveDialogOptions): Promise<string | null> => {
+    const owner = win()
+    const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options)
+    return result.canceled || !result.filePath ? null : result.filePath
   }
 
   // ---- bootstrap ---------------------------------------------------------
@@ -132,6 +206,8 @@ export function registerIpc(deps: IpcDeps): void {
     vods: isMock ? mockVods() : [...store.state.vods].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     accounts: accounts.list(),
     publishJobs: publisher.jobs(),
+    publishBatches: publisher.batches().map((view) => view.batch),
+    vodJobs: archive.list(),
     posts: publisher.posts(),
     appVersion: app.getVersion(),
     isMock,
@@ -401,6 +477,57 @@ export function registerIpc(deps: IpcDeps): void {
     return publisher.enqueue({ filePath, targets })
   })
 
+  on(CH.publishEnqueueBatch, async (requestUntyped) => {
+    const request = (requestUntyped ?? {}) as { label?: unknown; clips?: unknown }
+    const rawClips = Array.isArray(request.clips) ? request.clips : []
+    const clips: ClipDraftInput[] = rawClips.map((raw) => sanitiseClip(raw))
+    if (clips.length === 0) throw new Error('Select at least one clip to publish')
+    return publisher.enqueueBatch({
+      label: typeof request.label === 'string' ? request.label.slice(0, 120) : '',
+      clips
+    } satisfies PublishBatchRequest)
+  })
+
+  on(CH.publishBatches, async () => publisher.batches().map((view) => view.batch))
+
+  on(CH.publishDrafts, async (vodId) => {
+    if (typeof vodId !== 'string' || !vodId) throw new Error('Missing broadcast id')
+    return store.clipSettingsFor(vodId)
+  })
+
+  on(CH.publishSaveDraft, async (entryUntyped) => {
+    const entry = sanitiseClipSettings(entryUntyped)
+    return store.upsertClipSettings(entry)
+  })
+
+  on(CH.publishClearDraft, async (vodId, key) => {
+    if (typeof vodId !== 'string' || typeof key !== 'string') throw new Error('Missing clip id')
+    return store.clearClipSettings(vodId, key)
+  })
+  on(CH.publishVerifyBatch, async (id) => {
+    if (typeof id !== 'string') throw new Error('Missing batch id')
+    return publisher.verifyBatch(id)
+  })
+  on(CH.publishRetryFailed, async (id) => {
+    if (typeof id !== 'string') throw new Error('Missing batch id')
+    return publisher.retryFailed(id)
+  })
+  on(CH.publishCancelBatch, async (id) => {
+    if (typeof id !== 'string') throw new Error('Missing batch id')
+    return publisher.cancelWaiting(id)
+  })
+  on(CH.publishExportLog, async (id) => {
+    if (typeof id !== 'string') throw new Error('Missing batch id')
+    const path = await saveDialog({
+      title: 'Save the publish log',
+      defaultPath: join(store.settings.outputDir || deps.defaultOutputDir, `publish-log-${id.slice(0, 8)}.csv`),
+      filters: [{ name: 'CSV', extensions: ['csv'] }]
+    })
+    if (!path) return null
+    await publisher.exportBatchLog(id, path)
+    return path
+  })
+
   on(CH.publishJobs, async () => publisher.jobs())
   on(CH.publishCancel, async (id) => {
     if (typeof id === 'string') publisher.cancel(id)
@@ -423,6 +550,51 @@ export function registerIpc(deps: IpcDeps): void {
     return publisher.removePost(id)
   })
 
+  // ---- archiving full broadcasts -----------------------------------------
+
+  on<VodArchiveJob[]>(CH.archiveList, async () => archive.list())
+
+  /** A broadcast from the saved list, or the mock fixtures used by the harness. */
+  const findVod = (vodId: string): Vod => {
+    const vod = isMock ? mockVods().find((entry) => entry.id === vodId) : store.getVod(vodId)
+    if (!vod) throw new Error('That broadcast is not in the list — refresh Broadcasts and try again.')
+    return vod
+  }
+
+  on<ArchiveDefaults>(CH.archiveDefaults, async (vodId) => {
+    if (typeof vodId !== 'string' || !vodId) throw new Error('Missing broadcast id')
+    return archive.defaults(findVod(vodId))
+  })
+
+  on<VodArchiveJob[]>(CH.archiveEnqueue, async (requestUntyped) => {
+    const request = requestUntyped as ArchiveRequest | undefined
+    if (!request || typeof request.vodId !== 'string') throw new Error('Missing broadcast id')
+    return archive.enqueue(request, findVod(request.vodId))
+  })
+
+  on<void>(CH.archiveCancel, async (id) => {
+    if (typeof id === 'string' && id) {
+      archive.cancel(id)
+      toast('info', 'Archive cancelled')
+    }
+  })
+
+  on<void>(CH.archiveRetry, async (id) => {
+    if (typeof id === 'string' && id) {
+      archive.retry(id)
+      toast('info', 'Archive queued again')
+    }
+  })
+
+  on<VodArchiveJob[]>(CH.archiveRemove, async (id) => (typeof id === 'string' ? archive.remove(id) : archive.list()))
+
+  on<VodArchiveJob[]>(CH.archiveVerify, async (id) => {
+    if (typeof id !== 'string' || !id) throw new Error('Missing archive id')
+    return archive.verify(id)
+  })
+
+  on<VodArchiveJob[]>(CH.archiveClearFinished, async () => archive.clearFinished())
+
   // ---- settings + dialogs ------------------------------------------------
 
   on(CH.settingsGet, async () => store.settings)
@@ -444,6 +616,7 @@ export function registerIpc(deps: IpcDeps): void {
     if (patch.defaultTailSec !== undefined) next.defaultTailSec = clampNumber(patch.defaultTailSec, 0, 1800, 0)
     if (patch.concurrency !== undefined) next.concurrency = clampNumber(patch.concurrency, 1, 4, 1)
     if (typeof patch.cookieFile === 'string') next.cookieFile = patch.cookieFile.trim()
+    if (typeof patch.archiveDir === 'string') next.archiveDir = patch.archiveDir.trim()
     if (typeof patch.ytDlpPath === 'string') next.ytDlpPath = patch.ytDlpPath.trim()
     if (typeof patch.ffmpegPath === 'string') next.ffmpegPath = patch.ffmpegPath.trim()
     for (const key of ['youtubeRedirectUri', 'tiktokRedirectUri', 'instagramRedirectUri'] as const) {

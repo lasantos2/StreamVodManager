@@ -3,7 +3,7 @@
  * Electron-free so it can be exercised by `scripts/e2e-cut.mts`.
  */
 import { spawn } from 'node:child_process'
-import { mkdir, readdir, rm } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Quality } from '../shared/types.ts'
 
@@ -89,12 +89,21 @@ function runProcess(
     const onAbort = (): void => {
       killed = true
       try {
-        child.kill()
+        if (process.platform === 'win32' && child.pid) {
+          // yt-dlp.exe (PyInstaller) does the real work in a child process, so
+          // child.kill() alone would leave the download running.
+          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
+        } else {
+          child.kill()
+        }
       } catch {
         /* already gone */
       }
     }
     signal?.addEventListener('abort', onAbort, { once: true })
+    // A signal that was already aborted never fires the listener, so stop the
+    // child here — otherwise a cancel during start-up would download anyway.
+    if (signal?.aborted) onAbort()
 
     const pump = (stream: NodeJS.ReadableStream | null, name: 'stdout' | 'stderr'): void => {
       if (!stream) return
@@ -130,9 +139,9 @@ function runProcess(
   })
 }
 
-async function findOutput(outDir: string): Promise<string | null> {
+async function findOutput(outDir: string, prefix = 'source.'): Promise<string | null> {
   const entries = await readdir(outDir).catch(() => [] as string[])
-  const candidates = entries.filter((name) => name.startsWith('source.') && !name.endsWith('.part'))
+  const candidates = entries.filter((name) => name.startsWith(prefix) && !name.endsWith('.part'))
   if (candidates.length === 0) return null
   // Prefer a real container over leftover subtitle/thumbnail side files.
   const video = candidates.find((name) => /\.(mp4|mkv|mov|webm|ts|flv)$/i.test(name))
@@ -269,4 +278,102 @@ export async function fetchVodInfo(opts: {
     thumbnailUrl: json.thumbnails?.at(-1)?.url ?? '',
     webpageUrl: json.webpage_url ?? opts.url
   }
+}
+
+// ---------------------------------------------------------------------------
+// Full broadcasts (archiving): no sections, resumable, one file per VOD
+// ---------------------------------------------------------------------------
+
+export interface VodDownloadRequest {
+  vodUrl: string
+  outDir: string
+  quality: Quality
+  ytDlpPath: string
+  ffmpegDir?: string | null
+  cookiesFile?: string
+  onProgress?: (progress: VodDownloadProgress) => void
+  signal?: AbortSignal
+}
+
+export interface VodDownloadProgress {
+  percent: number
+  bytes?: number
+  totalBytes?: number
+  line: string
+}
+
+const SIZE_UNITS: Record<string, number> = {
+  b: 1,
+  kib: 1024,
+  mib: 1024 ** 2,
+  gib: 1024 ** 3,
+  tib: 1024 ** 4
+}
+
+/** `[download]  42.0% of ~ 1.20GiB at 3.10MiB/s` -> percent + total bytes. */
+export function parseVodProgress(line: string): VodDownloadProgress | null {
+  const match = /\[download\]\s+(\d{1,3}(?:\.\d+)?)%\s+of\s+~?\s*([\d.]+)\s*(B|KiB|MiB|GiB|TiB)/i.exec(line)
+  if (!match) return null
+  const percent = Math.min(100, Number(match[1]))
+  const unit = SIZE_UNITS[(match[3] ?? 'B').toLowerCase()] ?? 1
+  const totalBytes = Math.round(Number(match[2]) * unit)
+  return { percent, totalBytes, bytes: Math.round((totalBytes * percent) / 100), line }
+}
+
+export function buildVodArgs(req: VodDownloadRequest): string[] {
+  const args = [
+    '--no-playlist',
+    '--newline',
+    '--no-warnings',
+    '--no-mtime',
+    // Resume a half-finished download instead of starting over.
+    '--continue',
+    '--socket-timeout',
+    '30',
+    '--retries',
+    '10',
+    '--fragment-retries',
+    '10',
+    '--concurrent-fragments',
+    '4',
+    '-f',
+    formatSelector(req.quality)
+  ]
+  if (req.ffmpegDir) args.push('--ffmpeg-location', req.ffmpegDir)
+  if (req.cookiesFile) args.push('--cookies', req.cookiesFile)
+  args.push('-o', join(req.outDir, 'vod.%(ext)s'))
+  args.push(req.vodUrl)
+  return args
+}
+
+/**
+ * Downloads an entire broadcast into `outDir` (`vod.<ext>`), resuming a partial
+ * file from a previous run. The folder is never wiped, so a retry continues.
+ */
+export async function downloadVod(req: VodDownloadRequest): Promise<{ filePath: string; bytes: number }> {
+  await mkdir(req.outDir, { recursive: true })
+  let lastError = ''
+
+  const code = await runProcess(
+    req.ytDlpPath,
+    buildVodArgs(req),
+    (line, stream) => {
+      const progress = parseVodProgress(line)
+      if (progress) {
+        req.onProgress?.(progress)
+        return
+      }
+      if (/^\[download\].*(Destination|Resuming|has already)/i.test(line)) {
+        req.onProgress?.({ percent: 0, line })
+      }
+      if (stream === 'stderr' || /^ERROR:/i.test(line)) lastError = line
+    },
+    req.signal
+  )
+
+  if (code !== 0) throw new Error(cleanYtDlpError(lastError || `yt-dlp exited with code ${code}`))
+  const filePath = await findOutput(req.outDir, 'vod.')
+  if (!filePath) throw new Error('yt-dlp finished but produced no file in the archive folder')
+  const info = await stat(filePath)
+  return { filePath, bytes: info.size }
 }

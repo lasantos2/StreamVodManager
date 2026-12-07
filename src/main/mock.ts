@@ -60,7 +60,7 @@ const MARKER_TEXT = [
 
 export function mockMarkers(vodId: string): Marker[] {
   const vod = mockVods().find((v) => v.id === vodId)
-  const count = 6
+  const count = 12
   return Array.from({ length: count }, (_, i) => {
     const position = Math.round(420 + i * ((vod?.durationSec ?? 7200) - 900) / count)
     return {

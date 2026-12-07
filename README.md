@@ -1,5 +1,7 @@
 # Stream VOD Manager
 
+[![CI](https://github.com/lasantos2/StreamVodManager/actions/workflows/ci.yml/badge.svg)](https://github.com/lasantos2/StreamVodManager/actions/workflows/ci.yml)
+
 Turn the markers you drop during a Twitch stream into ready-to-post short clips — no manual scrubbing
 through a four-hour VOD.
 
@@ -12,6 +14,8 @@ Every clip can also be rendered as a 9:16 vertical "shorts" version in the same 
 - Marker table with editable in/out points, ±1s/±5s nudges, and manual markers for VODs without any
 - Sequential export queue with live progress, cancel and retry
 - Landscape cut and/or 1080×1920 shorts (blurred background, centre crop or top crop)
+- Multi-clip batches with per-clip window, title, description, tags and format — saved per marker
+- **Archive** tab: keep whole broadcasts on YouTube before Twitch deletes them, with resumable download and upload
 - Uses the VOD's own vertical feed when it has one (portrait stream, or a portrait picture pillarboxed in the frame)
 - Everything runs locally: the download only fetches the seconds around each marker
 
@@ -45,6 +49,7 @@ Useful scripts:
 | `npm run fetch-tools` | Fetches `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe` into `resources/bin` |
 | `npm run e2e-cut` | Headless pipeline test: downloads a real public VOD slice, cuts + renders it, probes the result |
 | `npm run e2e-publish` | OAuth/PKCE/loopback, chunk plans, request bodies, multipart and composer-validation checks |
+| `npm run e2e-batch` | Upload pacing/quota decisions, batch summaries, per-clip field inheritance, the CSV log |
 | `npm run e2e-twitch` | Twitch payload handling: the nested Get Stream Markers envelope, duration and VOD-id parsing (fixtures) |
 | `npm run e2e-adapters` | YouTube/TikTok/Instagram adapters against a stubbed `fetch`: URLs, headers, resume, polling, analytics parsing |
 | `npm run dist` | Builds a Windows installer into `dist/` (run `fetch-tools` first) |
@@ -97,18 +102,47 @@ Output files use the template in **Settings → Output**, default
 
 ## Publishing to YouTube Shorts, TikTok and Instagram Reels
 
-The **Publish** tab takes a finished clip and posts it to the three platforms from one composer:
+The **Publish** tab publishes a **batch** of clips from one broadcast:
 
-1. Pick a clip (recent exports or any file) — the app checks its framing and length first.
-2. Write one caption; it becomes the YouTube description and the TikTok/Instagram caption.
-   YouTube also gets a title (defaults to the first caption line) and tags.
-3. Choose the platforms under **Where to post** — only the chips you enable get a job, and unconnected accounts are
-   skipped automatically, so you can post to YouTube + TikTok and leave Instagram alone. Each platform’s card
-   holds its own options (YouTube visibility and
-   "made for kids", TikTok privacy / comments / duets / stitches / cover frame, Instagram share-to-feed).
-4. **Post** — one job per platform. Each upload streams from disk with progress, cancel and retry.
-5. **Published posts** lists everything with views / likes / comments / shares, a "Refresh metrics"
-   button and a link to the post itself.
+1. **Where to post** — the platforms for this batch. Only accounts you have actually connected can be switched
+   on, and a platform that is switched off gets no job at all. Setting up **just YouTube** therefore means every
+   clip is published to YouTube only, with nothing else to configure.
+2. **Clips of a broadcast** — pick a past broadcast; every stream marker becomes one selectable clip (a marker
+   means “the last 30 s were interesting”, so the clip ends at the marker). Tick the ones you want, or add a
+   finished file with **Choose a file…**. Expand any clip to give it its **own** in/out points, title, description,
+   tags and format; those edits are **saved per broadcast + marker**, so they survive switching clips, switching
+   broadcasts and restarting the app.
+3. **Defaults** — one caption, one YouTube title and one tag list for the whole batch; each platform’s options
+   (YouTube visibility / made for kids, TikTok privacy / comments / duets / stitches / cover frame, Instagram
+   share-to-feed) live with its card in step 1. A clip that has its own value ignores the default for that field.
+   **Name several clips at once** fills a common title plus a suffix template — tokens `{n}` (1, 2, 3…), `{time}`
+   (marker timecode), `{desc}` (marker text) and free text — with a preview before applying it to the selection.
+4. **Per clip overrides** — expand any clip and flip *caption*, *title* and/or *tags* to **Custom**; that field
+   then belongs to that clip only, everything else keeps following the defaults. Overridden fields are tagged
+   `title custom` in the row.
+5. **Publish** — each clip is exported once (9:16, via the clip queue) and uploaded to each selected platform.
+   Uploads inside a batch never overlap, but nothing is capped or deliberately slowed down: if a platform
+   answers with a quota error the queue pauses that platform and continues after the reset.
+6. **Batches & log** — one card per batch with `published / failed / waiting` counts, a per-upload log (clip,
+   variant, title,
+   title, platform, status, tries, post link, error), **Verify**, **Export CSV**, **Retry failed** and
+   **Cancel waiting**. A clip counts as published when the platform returned a post id; *Verify* re-queries the
+   platform for every id in the batch and marks each one confirmed or missing.
+
+![Where to post — pick the platforms for the batch](website/assets/screenshot-publish.png)
+
+### Shorts or full videos
+
+Each clip chooses what it becomes:
+
+| Format | What is exported | Notes |
+| --- | --- | --- |
+| **Shorts 9:16** (default) | the vertical render | one upload per platform |
+| **Full video** | the landscape cut straight from the VOD, at source resolution | a normal YouTube/TikTok video; **Instagram only accepts 9:16**, so a full-only clip blocks the batch until you switch it to Shorts/Both or turn Instagram off |
+| **Both** | one export that produces the vertical render *and* the landscape cut | two uploads per platform (Instagram gets the short only) |
+
+The clip window is what decides the length: widen the in/out points of a clip (fields or ±1 s/±5 s nudges) and a
+“full video” can be a several-minute segment around the marker instead of a short.
 
 Accounts are connected once in **Settings → Publishing accounts**. Each platform needs its own developer
 app; the app shows copyable redirect URIs and step-by-step instructions inside each card.
@@ -118,6 +152,19 @@ app; the app shows copyable redirect URIs and step-by-step instructions inside e
 | YouTube | Google Cloud project → enable *YouTube Data API v3* + *YouTube Analytics API* → OAuth client of type **Desktop** | any loopback port (Google exempts `127.0.0.1`) | unverified projects can only upload **private** videos; ~6 uploads/day on the default quota; analytics lag 1–2 days |
 | TikTok | app on TikTok for Developers with Login Kit + Content Posting API + Display API | `http://127.0.0.1:51235/callback` | direct posting needs TikTok's **audit**; until then posts go to your inbox privately and analytics only cover videos the app created |
 | Instagram | Meta app with **Instagram API with Instagram Login**, on a professional account | **must be HTTPS** — see the Instagram section below | Instagram downloads the video from a **public HTTPS URL** — the app uploads the clip to catbox.moe for that (opt-in in Settings, or paste your own link per post) |
+
+### Rate limits and quotas
+
+The app sets **no daily cap and no spacing**: a batch uploads as fast as the platforms accept it. The
+only thing that stops the queue is a platform's own answer.
+
+- A quota or rate-limit error (`quotaExceeded`, `429`, `rate_limit`, `spam_risk`, Meta's `(#4)`) fails
+  that one upload with the platform's message and pauses the platform until the next local midnight.
+  The rest of the batch then continues by itself; queue state survives restarts.
+- YouTube's default quota is the limit you are most likely to meet: 10,000 units a day, and one
+  `videos.insert` costs 1,600, so roughly 6 uploads. Ask YouTube for a quota increase if you need more.
+- Nothing is retried in a tight loop and no upload is started for a platform that is paused, so a batch
+  never hammers a platform that has just said no.
 
 Login uses the loopback technique: the app opens your browser, catches the redirect on `127.0.0.1`, and
 stores the token encrypted with DPAPI next to your settings. If the browser cannot reach the local
@@ -284,6 +331,33 @@ switching *Login method* to **Instagram login** is the cleaner path.
 **Verify your setup** before posting for real: Settings → Publishing accounts → **Test connection** (itcalls the profile endpoint), then post one clip as **private/unlisted**. If something is wrong, the
 platform's message is shown in the job row and as a toast.
 
+## Archiving whole broadcasts to YouTube
+
+Twitch only keeps VODs for a limited time. The **Archive** tab saves the full stream to your YouTube
+channel so the broadcast survives — no re-recording, no manual export.
+
+1. Open **Archive** (or press **Archive to YouTube** on a broadcast in the Broadcasts tab).
+2. Pick the broadcast, check the title, description, tags and visibility.
+3. **Archive this broadcast.** The app downloads the whole VOD, uploads it, and only then deletes the
+   local copy.
+
+- **Metadata is filled in for you**: title = stream title + date, description with channel, stream
+  date, duration and the original Twitch link, tags from the stream. Everything stays editable.
+- **Public by default**; switch to unlisted or private per broadcast.
+- **Delete after upload**: the download is removed once YouTube confirms the video and its id. Turn
+  *Keep the downloaded file* on to keep the MP4 in the archive folder instead.
+- **Resumable**: an interrupted download continues from the `.part` file (`yt-dlp --continue`), and an
+  interrupted upload continues from the byte YouTube already accepted. Retry after a failure, a crash
+  or a closed app picks up where it stopped.
+- **No cap of its own**: archives queue behind nothing and upload straight away; if YouTube answers with
+  a quota error the archive pauses until local midnight and starts again on its own.
+- **Check it is still there** asks YouTube for the video and records the answer next to the job.
+
+Broadcasts longer than 12 hours are refused — that is YouTube's own limit. The archive folder lives in
+**Settings → Output → Archive folder** (default next to your clips, one subfolder per VOD).
+
+---
+
 ## Settings reference
 
 | Setting | Meaning |
@@ -291,6 +365,7 @@ platform's message is shown in the job row and as a toast.
 | Twitch Client ID | From your Twitch app; required for login |
 | Tools / yt-dlp, ffmpeg | Auto-detected from `resources/bin`, `%APPDATA%\Stream VOD Manager\bin`, or `PATH`. **Choose…** to point at your own copies, **Download tools** to fetch them |
 | Clips folder | Where finished MP4s go (default `%USERPROFILE%\Videos\Stream VOD Manager`) |
+| Archive folder | Where a full broadcast is downloaded while it uploads, then deleted (one folder per VOD) |
 | File name template | Tokens: `{channel} {date} {start} {desc} {vodid} {marker} {title}` |
 | Lead-in / tail | Default clip window around each marker: 30 s before it, 0 s after, so a marker becomes a 30 s clip ending at the marker. Raise the tail to include the reaction after it |
 | Download quality | `best`, `1080p max` or `720p max` (lower is much faster) |
@@ -346,8 +421,29 @@ SVM_USER_DATA=C:/tmp/svm-profile SVM_SELFTEST=https://www.twitch.tv/videos/<id> 
 
 PowerShell equivalent: `$env:SVM_MOCK=1; $env:SVM_SHOT='C:/tmp/shots'; ./node_modules/electron/dist/electron.exe .`
 
+`SVM_ARCHIVE=1 SVM_ONLY_ARCHIVE=1` runs just the Archive pass: pick a broadcast, archive it with the
+mock downloader, and screenshot the form, the progress card and the finished job.
+
 `SVM_MOCK_AUTH=off` renders the signed-out screens, and `SVM_USER_DATA` points the app at a throwaway
 profile so your real settings stay untouched.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request, on **Ubuntu and Windows** with Node 24:
+
+| Step | What it proves |
+| --- | --- |
+| `npm ci` | the lockfile installs cleanly |
+| `npm run typecheck` | both TypeScript projects compile |
+| `npm run build` | main, preload and renderer bundle |
+| `npm run e2e-twitch` / `e2e-publish` / `e2e-adapters` / `e2e-batch` / `e2e-archive` | the logic suites — no network, no ffmpeg, no login (309 checks) |
+
+Electron's ~100 MB binary download is skipped (`ELECTRON_SKIP_BINARY_DOWNLOAD=1`) because the checks never
+launch the app, and the installer (`npm run dist`) stays local.
+
+The real clip pipeline needs the network, so it is a manual run: **Actions → CI → Run workflow** with
+*network-checks* ticked. That job downloads yt-dlp and ffmpeg, cuts a 20 s slice of a public Twitch VOD,
+renders the 9:16 version, probes both files and uploads the frames as an artifact.
 
 ## Website (for app review and downloads)
 

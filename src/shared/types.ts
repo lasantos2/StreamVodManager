@@ -140,6 +140,9 @@ export interface Settings {
   instagramCatboxOptIn: boolean
   /** Default visibility preselected in the composer. */
   defaultPrivacy: PublishPrivacy
+  /** Where full broadcasts are downloaded before they are uploaded. */
+  archiveDir: string
+  /** Uploads allowed per platform per local day (YouTube's quota is the real limit). */
   /**
    * Optional OAuth redirect URI overrides. Empty = the built-in loopback
    * (http://127.0.0.1:<port>/callback). Platforms that insist on HTTPS
@@ -175,6 +178,30 @@ export interface EndpointStatus {
 export type SocialPlatform = 'youtube' | 'tiktok' | 'instagram'
 
 export type PublishPrivacy = 'public' | 'unlisted' | 'private' | 'friends'
+
+/** The two things a clip can be turned into. */
+export type ClipFormat = 'shorts' | 'full'
+
+/** What a clip asks to be published as. */
+export type ClipFormatChoice = 'shorts' | 'full' | 'both'
+
+/** Saved per broadcast + marker, so a user's edits survive everything. */
+export interface ClipSettings {
+  /** "${vodId}:${markerId}" or "${vodId}:${filePath}". */
+  key: string
+  vodId: string
+  markerId?: string
+  filePath?: string
+  /** undefined = follow the batch defaults. */
+  title?: string
+  caption?: string
+  /** Raw tag text, parsed when the batch is queued. */
+  tags?: string
+  startSec?: number
+  endSec?: number
+  formats?: ClipFormatChoice
+  updatedAt: string
+}
 
 export interface AccountState {
   platform: SocialPlatform
@@ -216,6 +243,8 @@ export interface PublishTargetInput {
   /** YouTube only. */
   tags?: string[]
   madeForKids?: boolean
+  /** YouTube category id (24 = Entertainment for clips, 20 = Gaming for archives). */
+  categoryId?: string
   /** YouTube + TikTok. */
   disableComments?: boolean
   /** TikTok only. */
@@ -233,7 +262,61 @@ export interface PublishRequest {
   targets: PublishTargetInput[]
 }
 
-export type PublishStatus = 'queued' | 'uploading' | 'processing' | 'posted' | 'failed' | 'cancelled'
+/** One clip inside a batch, already resolved by the composer (defaults + overrides applied). */
+export interface ClipDraftInput {
+  /** Marker id, or the file path for clips added with "choose a file". */
+  key: string
+  markerId?: string
+  vodId?: string
+  /** "12:50 — Balls near me :3" */
+  label: string
+  /** Present when the file still has to be exported from the broadcast. */
+  clipSpec?: ClipSpec
+  /** Present when the user picked a finished file. */
+  filePath?: string
+  /** Shorts, full landscape video, or both (ignored for file clips). */
+  formats?: ClipFormatChoice
+  /** Only the enabled platforms, with title/caption/tags already resolved. */
+  targets: PublishTargetInput[]
+}
+
+export interface PublishBatchRequest {
+  clips: ClipDraftInput[]
+  label: string
+}
+
+export interface PublishBatch {
+  id: string
+  createdAt: string
+  label: string
+  /** Clips the user asked to publish. */
+  clipCount: number
+  /** Clips × platforms. */
+  jobCount: number
+  platforms: SocialPlatform[]
+  notes?: string
+}
+
+export interface BatchSummary {
+  requested: number
+  posted: number
+  failed: number
+  /** Queued or actively running. */
+  pending: number
+  /** Parked until a platform's quota resets. */
+  waiting: number
+  cancelled: number
+  verified: number
+}
+
+/** A batch with its live job list, as the renderer receives it. */
+export interface BatchView {
+  batch: PublishBatch
+  summary: BatchSummary
+  jobs: PublishJob[]
+}
+
+export type PublishStatus = 'queued' | 'exporting' | 'uploading' | 'processing' | 'posted' | 'failed' | 'cancelled'
 
 export interface PublishJob {
   id: string
@@ -252,6 +335,23 @@ export interface PublishJob {
   error?: string
   createdAt: string
   finishedAt?: string
+  batchId?: string
+  batchLabel?: string
+  /** Position of the clip inside its batch (0-based). */
+  clipIndex?: number
+  clipLabel?: string
+  /** Which variant this job uploads. */
+  format?: ClipFormat
+  /** What the clip as a whole asked for. */
+  clipFormats?: ClipFormatChoice
+  /** Kept so an interrupted export can be resumed. */
+  clipSpec?: ClipSpec
+  attempts?: number
+  /** Set while the job waits for a platform's daily quota to reset. */
+  deferredUntil?: string
+  verified?: boolean
+  verifiedAt?: string
+  verifyNote?: string
 }
 
 export interface PostMetrics {
@@ -283,6 +383,65 @@ export interface MediaCheck {
   durationSec: number
   vertical: boolean
   warnings: string[]
+}
+
+/** Whole-broadcast archival to YouTube. */
+export type ArchiveStatus = 'queued' | 'downloading' | 'uploading' | 'processing' | 'posted' | 'failed' | 'cancelled'
+
+export interface VodArchiveJob {
+  id: string
+  vodId: string
+  vodUrl: string
+  vodTitle: string
+  channel: string
+  createdAt: string
+  startedAt?: string
+  finishedAt?: string
+  status: ArchiveStatus
+  /** 0..100 across both stages (download 0-55, upload 55-100). */
+  progress: number
+  phase: string
+  title: string
+  description: string
+  tags: string[]
+  privacy: 'public' | 'unlisted' | 'private'
+  madeForKids: boolean
+  durationSec: number
+  downloadedBytes?: number
+  totalBytes?: number
+  /** Download target; kept while downloading and for a retry. */
+  filePath?: string
+  /** YouTube resumable session URL, so an upload can resume after a restart. */
+  uploadUrl?: string
+  bytesSent?: number
+  postId?: string
+  postUrl?: string
+  verified?: boolean
+  verifiedAt?: string
+  verifyNote?: string
+  error?: string
+  /** Set when a cap or pause pushed this job to a later time. */
+  deferredUntil?: string
+  /** Keep the downloaded file after a successful upload (default false). */
+  deleteFileAfterUpload?: boolean
+  updatedAt?: string
+}
+
+export interface ArchiveDefaults {
+  title: string
+  description: string
+  tags: string[]
+}
+
+export interface ArchiveRequest {
+  vodId: string
+  title: string
+  description: string
+  tags: string[]
+  privacy: 'public' | 'unlisted' | 'private'
+  madeForKids: boolean
+  /** Default true: the download is deleted once YouTube confirms the upload. */
+  deleteFileAfterUpload?: boolean
 }
 
 export interface PublishSource {

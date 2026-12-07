@@ -10,12 +10,13 @@ interface VodDetailProps {
   vod: Vod
   settings: Settings
   onExport: (specs: ClipSpec[], vertical: boolean) => Promise<void>
+  onArchive: () => void
   pushToast: (kind: 'info' | 'success' | 'error', message: string) => void
 }
 
 const VERTICAL_KEY = 'svm.export.vertical'
 
-export function VodDetail({ vod, settings, onExport, pushToast }: VodDetailProps): ReactNode {
+export function VodDetail({ vod, settings, onExport, onArchive, pushToast }: VodDetailProps): ReactNode {
   const [markers, setMarkers] = useState<Marker[]>([])
   const [windows, setWindows] = useState<Record<string, ClipWindow>>({})
   const [checked, setChecked] = useState<Record<string, boolean>>({})
@@ -165,6 +166,14 @@ export function VodDetail({ vod, settings, onExport, pushToast }: VodDetailProps
           <div className="detail-actions">
             <Button size="sm" variant="subtle" onClick={() => void api.openExternal(vod.url)}>
               Open on Twitch
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={onArchive}
+              title="Save the whole broadcast to YouTube before Twitch deletes it"
+            >
+              Archive to YouTube
             </Button>
             <span className="muted small">VOD {vod.id}</span>
           </div>

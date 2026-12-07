@@ -14,6 +14,7 @@ import { AuthManager } from './twitch/auth'
 import { AccountsManager, type AccountsLike } from './publish/accounts'
 import { MockAccounts } from './publish/mock'
 import { Publisher } from './publish/publisher'
+import { ArchiveService } from './archive'
 import { EndpointService } from './endpoint'
 import { instagramAdapter } from './publish/instagram'
 import { tiktokAdapter } from './publish/tiktok'
@@ -26,6 +27,7 @@ let mainWindow: BrowserWindow | null = null
 let harnessStore: Store | null = null
 /** Set once accounts exist, so deep links that arrive early can be handled. */
 let accountsRef: AccountsLike | null = null
+let archiveRef: ArchiveService | null = null
 const pendingDeepLinks: string[] = []
 
 app.setAppUserModelId('com.streamvodmanager.app')
@@ -135,11 +137,23 @@ async function bootstrap(): Promise<void> {
     store,
     accounts,
     tools: () => tools.resolve(),
+    clips: jobs,
     emitJob: (job) => send(CH.evPublishJob, job),
     emitPosts: (posts) => send(CH.evPosts, posts),
     toast,
     mock: isMock
   })
+
+  const archive = new ArchiveService({
+    store,
+    accounts,
+    tools: () => tools.resolve(),
+    emitJob: (job) => send(CH.evVodJob, job),
+    emitPosts: (posts) => send(CH.evPosts, posts),
+    toast,
+    mock: isMock
+  })
+  archiveRef = archive
 
   // In mock mode the UI shows a fake Twitch user, so do not load the real token.
   if (!isMock) await auth.init()
@@ -153,6 +167,7 @@ async function bootstrap(): Promise<void> {
     mockJobs,
     accounts,
     publisher,
+    archive,
     endpoint,
     getWindow: () => mainWindow,
     defaultOutputDir,
@@ -161,6 +176,9 @@ async function bootstrap(): Promise<void> {
   })
 
   void tools.refresh()
+  // Resumes anything that was waiting for a quota reset when the app was closed.
+  publisher.start()
+  archive.start()
 
   createWindow()
 
@@ -267,6 +285,8 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.on('window-all-closed', () => {
+    // Stop an archive download or upload cleanly; both resume on the next run.
+    archiveRef?.stop()
     if (process.platform !== 'darwin') app.quit()
   })
 }

@@ -77,6 +77,8 @@ export async function attachHarness(win: BrowserWindow, deps: HarnessDeps): Prom
     await writeFile(join(folder, `${name}.png`), image.toPNG())
   }
 
+  const checkDraft = process.env.SVM_CHECK_DRAFT
+
   await new Promise<void>((resolve) => {
     if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => resolve())
     else resolve()
@@ -144,39 +146,192 @@ export async function attachHarness(win: BrowserWindow, deps: HarnessDeps): Prom
       await shot('02-live-markers')
     }
 
-    // Publish tab
-    await run(`document.querySelector('[data-view="publish"]').click()`)
-    await waitFor(`document.querySelector('.platform-card')`, 15_000)
-    await shot('04-publish')
-
-    if (mock) {
-      await fill('.textarea', 'insane 1v4 clutch on the last round #shorts #valorant')
-      await sleep(300)
-      // Skip Instagram to prove a subset can be posted.
-      await run("document.querySelector('[data-platform=\"instagram\"]')?.click()")
+    if (mock && process.env.SVM_ARCHIVE === '1') {
+      // Archive tab: a whole broadcast, auto-filled details, mock download/upload.
+      await run(`document.querySelector('[data-view="archive"]').click()`)
+      await waitFor(`document.querySelector('.archive-form input')`, 15_000)
+      await sleep(500)
+      console.log(`[harness] archive title: ${await run(`document.querySelector('.archive-form input')?.value`)}`)
+      console.log(`[harness] archive description: ${await run(`document.querySelector('.archive-form textarea')?.value`)}`)
+      console.log(`[harness] archive quota: ${await run(`document.querySelector('.archive-quota')?.innerText`)}`)
+      await shot('13-archive-form')
+      await clickText('Archive this broadcast')
+      await sleep(320)
+      await run(`document.querySelector('.archive-job')?.scrollIntoView({ block: 'center' })`)
+      await shot('14-archive-progress')
+      const posted = await waitFor(`/is-posted/.test(document.querySelector('.archive-job')?.className || '')`, 45_000)
       await sleep(400)
-      await shot('04b-publish-subset')
-      console.log(`[harness] post button after skipping Instagram: ${await run(`document.querySelector('.publish-bar .btn-primary')?.textContent`)}`)
-      await waitFor(`document.querySelector('.publish-bar .btn-primary:not(:disabled)')`, 10_000)
-      console.log(`[harness] publish button: ${await run(`(() => {
-        const btn = document.querySelector('.publish-bar .btn-primary')
-        if (!btn) return 'missing'
-        if (btn.disabled) return 'disabled'
-        btn.click()
-        return 'clicked'
-      })()`)}`)
-      await sleep(1200)
-      await run(`document.querySelector('.publish-job')?.scrollIntoView({ block: 'center' })`)
-      await shot('05-publish-uploading')
-      console.log(`[harness] publish jobs created: ${await run(`document.querySelectorAll('.publish-job').length`)}`)
-      const posted = await waitFor(`document.querySelectorAll('.posts-table tbody tr').length > 0`, 40_000)
-      console.log(`[harness] posts recorded: ${posted}`)
-      await clickText('Refresh metrics')
-      await sleep(900)
-      await run(`document.querySelector('.posts-table')?.scrollIntoView({ block: 'center' })`)
-      await shot('06-publish-posts')
+      console.log(`[harness] archive posted: ${posted}`)
+      console.log(`[harness] archive job: ${await run(`document.querySelector('.archive-job')?.innerText`)}`)
+      await run(`document.querySelector('.archive-job')?.scrollIntoView({ block: 'center' })`)
+      await shot('15-archive-posted')
+      if (process.env.SVM_ONLY_ARCHIVE === '1') return
     }
 
+    if (checkDraft) {
+      // Only verify that a saved clip edit comes back from disk.
+      await run(`document.querySelector('[data-view="publish"]').click()`)
+      await waitFor(`document.querySelectorAll('.clip-row-card').length > 0`, 30_000)
+      await run(`document.querySelectorAll('.clip-row-card')[0]?.querySelector('.clip-row-tags button')?.click()`)
+      await sleep(400)
+      const values = await run(`(() => {
+        const card = document.querySelectorAll('.clip-row-card')[0]
+        const fields = [...(card?.querySelectorAll('.clip-overrides .field') ?? [])]
+        return fields.map((field) => field.querySelector('input, textarea')?.value ?? '')
+      })()`)
+      const window = await run(`[...document.querySelectorAll('.clip-window .time-input')].map((el) => el.value)`)
+      console.log(`[harness] saved clip fields: ${JSON.stringify(values)} window ${JSON.stringify(window)}`)
+      console.log(`[harness] expected substring present: ${JSON.stringify(values).includes(checkDraft)}`)
+      await shot('07-persistence-check')
+      return
+    }
+
+    // Publish tab: 12 marker clips, TikTok/Instagram skipped, YouTube cap 6.
+    await run(`document.querySelector('[data-view="publish"]').click()`)
+    await waitFor(`document.querySelector('.platform-card')`, 15_000)
+
+    if (mock) {
+      await run(`document.querySelector('.publish-page')?.scrollTo({ top: 0 })`)
+      const posting = await run(`document.querySelectorAll('.platform-toggle.is-on').length`)
+      const offline = await run(
+        `[...document.querySelectorAll('.platform-toggle')].filter((chip) => /not connected/i.test(chip.textContent || '')).length`
+      )
+      console.log(`[harness] platform chips: ${posting} posting, ${offline} not connected`)
+      await shot('04a-publish-platforms')
+
+      await waitFor(`document.querySelectorAll('.clip-row-card').length >= 12`, 20_000)
+      console.log(`[harness] clip rows from markers: ${await run(`document.querySelectorAll('.clip-row-card').length`)}`)
+      await fill('.publish-page .textarea', 'insane 1v4 clutch on the last round #shorts #valorant')
+      await sleep(200)
+
+      // --- per-clip editor: window, fields and format on the first clip
+      await run(`document.querySelectorAll('.clip-row-card')[0]?.querySelector('.clip-row-tags button')?.click()`)
+      await sleep(300)
+      // Full video + Instagram must be refused by the composer (all platforms are on at this point).
+      await run(`[...document.querySelectorAll('.format-option')].find((b) => /Full video/i.test(b.textContent || ''))?.click()`)
+      await sleep(300)
+      console.log(`[harness] full+instagram issue: ${await run(`document.querySelector('.publish-issues .text-warn')?.textContent`)}`)
+      console.log(`[harness] publish disabled while blocked: ${await run(`document.querySelector('.publish-bar .btn-primary')?.disabled`)}`)
+      await run(`[...document.querySelectorAll('.format-option')].find((b) => /Both/i.test(b.textContent || ''))?.click()`)
+      await sleep(200)
+
+      const firstCard = `document.querySelectorAll('.clip-row-card')[0]`
+      const fillClip = async (cardIndex: number, fieldIndex: number, value: string): Promise<unknown> =>
+        run(`(() => {
+          const card = document.querySelectorAll('.clip-row-card')[${cardIndex}]
+          const field = [...(card?.querySelectorAll('.clip-overrides .field') ?? [])][${fieldIndex}]
+          const el = field?.querySelector('input, textarea')
+          if (!el) return 'missing'
+          const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype
+          Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(value)})
+          el.dispatchEvent(new Event('input', { bubbles: true }))
+          return 'ok'
+        })()`)
+      const fillWindow = async (cardIndex: number, inValue: string, outValue: string): Promise<unknown> =>
+        run(`(() => {
+          const card = document.querySelectorAll('.clip-row-card')[${cardIndex}]
+          const inputs = [...(card?.querySelectorAll('.clip-window .time-input') ?? [])]
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+          const set = (el, value) => {
+            el.focus()
+            setter.call(el, value)
+            el.dispatchEvent(new Event('input', { bubbles: true }))
+            el.blur()
+          }
+          if (inputs[0]) set(inputs[0], ${JSON.stringify(inValue)})
+          if (inputs[1]) set(inputs[1], ${JSON.stringify(outValue)})
+          return inputs.length
+        })()`)
+
+      await fillClip(0, 0, 'Clip one title')
+      await fillClip(0, 1, 'Clip one description #shorts')
+      await fillClip(0, 2, 'clipone, shorts')
+      // widen the window: 6:00 -> 7:30
+      await fillWindow(0, '6:00', '7:30')
+      await sleep(300)
+      console.log(`[harness] clip 1 window: ${await run(`${firstCard}?.querySelector('.clip-row-text .muted.xs')?.textContent`)}`)
+
+      // --- second clip gets its own title, then back to the first
+      await run(`document.querySelectorAll('.clip-row-card')[1]?.querySelector('.clip-row-tags button')?.click()`)
+      await sleep(300)
+      await fillClip(1, 0, 'Clip two title')
+      await sleep(200)
+      await run(`document.querySelectorAll('.clip-row-card')[0]?.scrollIntoView({ block: 'center' })`)
+      const clipOneValues = await run(`(() => {
+        const card = document.querySelectorAll('.clip-row-card')[0]
+        const fields = [...(card?.querySelectorAll('.clip-overrides .field') ?? [])]
+        return fields.map((field) => field.querySelector('input, textarea')?.value ?? '')
+      })()`)
+      console.log(`[harness] clip 1 after visiting clip 2: ${JSON.stringify(clipOneValues)}`)
+      await shot('04b-publish-clip-editor')
+
+      // --- bulk naming over the selection
+      await run(`[...document.querySelectorAll('.bulk-naming button')].find((b) => /Name several clips/i.test(b.textContent || ''))?.click()`)
+      await sleep(300)
+      const fillBulk = async (fieldIndex: number, value: string): Promise<unknown> =>
+        run(`(() => {
+          const grid = document.querySelector('.bulk-naming .grid-2')
+          const field = [...(grid?.querySelectorAll('.field') ?? [])][${fieldIndex}]
+          const el = field?.querySelector('input, textarea')
+          if (!el) return 'missing'
+          Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(value)})
+          el.dispatchEvent(new Event('input', { bubbles: true }))
+          return 'ok'
+        })()`)
+      await fillBulk(0, 'Ranked grind clutch')
+      await fillBulk(1, '#{n} — {time}')
+      await fillBulk(2, 'Highlight from the stream #shorts')
+      await sleep(300)
+      console.log(`[harness] bulk preview: ${await run(`[...document.querySelectorAll('.bulk-preview-title')].slice(0, 3).map((el) => el.textContent).join(' | ')`)}`)
+      await shot('04c-bulk-naming')
+      await run(`[...document.querySelectorAll('.bulk-naming button')].find((b) => /Apply to \\d+ clips?/i.test(b.textContent || ''))?.click()`)
+      await sleep(500)
+      const afterBulk = await run(`[...document.querySelectorAll('.clip-row-card .clip-overrides .field input')].slice(0, 1).map((el) => el.value)`)
+      console.log(`[harness] after bulk apply, clip 1 title: ${JSON.stringify(afterBulk)}`)
+
+      // --- publish with YouTube only
+      for (const platform of ['tiktok', 'instagram']) {
+        await run(`document.querySelector('[data-platform="${platform}"]')?.click()`)
+      }
+      await sleep(300)
+      console.log(`[harness] selection summary: ${await run(`document.querySelector('.publish-bar .muted.small')?.textContent`)}`)
+      console.log(`[harness] publish-bar warning: ${await run(`document.querySelector('.publish-bar .text-warn')?.textContent`)}`)
+
+      await waitFor(`document.querySelector('.publish-bar .btn-primary:not(:disabled)')`, 10_000)
+      await run(`document.querySelector('.publish-bar .btn-primary')?.click()`)
+
+      const logged = await waitFor(`document.querySelectorAll('.batch-log tbody tr').length >= 13`, 60_000)
+      console.log(`[harness] batch log rows: ${await run(`document.querySelectorAll('.batch-log tbody tr').length`)} (waited: ${logged})`)
+      // No daily cap: all 13 uploads go through, one after another.
+      const settled = await waitFor(
+        `(document.querySelector('.batch-summary')?.innerText || '').includes('13/13 published')`,
+        240_000
+      )
+      await run(`document.querySelector('.batch-card')?.scrollIntoView({ block: 'center' })`)
+      await sleep(600)
+      console.log(`[harness] batch settled: ${settled}`)
+      console.log(`[harness] batch header: ${await run(`document.querySelector('.batch-title')?.innerText`)}`)
+      console.log(`[harness] batch summary: ${await run(`document.querySelector('.batch-summary')?.innerText`)}`)
+      console.log(`[harness] posted rows: ${await run(`[...document.querySelectorAll('.batch-log tbody tr')].filter((row) => /POSTED/i.test(row.innerText)).length`)}`)
+      console.log(`[harness] full-variant rows: ${await run(`[...document.querySelectorAll('.batch-log tbody tr')].filter((row) => /FULL/i.test(row.innerText)).length`)}`)
+      console.log(`[harness] per-clip title used: ${await run(`(document.querySelector('.batch-log tbody tr')?.innerText || '').includes('Ranked grind clutch')`)}`)
+      await shot('05-batch-settled')
+
+      await run(`[...document.querySelectorAll('.batch-actions button')].find((b) => /Verify/i.test(b.textContent || ''))?.click()`)
+      await waitFor(`/verified/i.test(document.querySelector('.batch-summary')?.innerText || '')`, 20_000)
+      await sleep(500)
+      console.log(`[harness] after verify: ${await run(`document.querySelector('.batch-summary')?.innerText`)}`)
+      await shot('06-batch-verified')
+
+      await clickText('Refresh metrics')
+      await sleep(900)
+    } else {
+      // Real account: the newest broadcast's markers become the selectable clips.
+      await waitFor(`document.querySelectorAll('.clip-row-card').length > 0`, 30_000)
+      const clips = await run(`document.querySelectorAll('.clip-row-card').length`)
+      console.log(`[harness] publish clip rows for the newest broadcast: ${clips}`)
+      await shot('04-publish')
+    }
     await run(`document.querySelector('[data-view="settings"]').click()`)
     await shot('07-settings')
     await run(`document.querySelector('.page')?.scrollTo({ top: 420 })`)

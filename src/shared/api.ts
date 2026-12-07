@@ -1,7 +1,10 @@
 import type {
   AccountState,
+  ArchiveDefaults,
+  ArchiveRequest,
   EndpointStatus,
   AuthState,
+  ClipSettings,
   ClipSpec,
   ConnectStart,
   DeviceFlow,
@@ -9,9 +12,12 @@ import type {
   Marker,
   MediaCheck,
   PostRecord,
+  PublishBatch,
+  PublishBatchRequest,
   PublishJob,
   PublishRequest,
   PublishSource,
+  VodArchiveJob,
   Settings,
   SocialPlatform,
   ToolStatus,
@@ -71,6 +77,24 @@ export const CH = {
   publishPickFile: 'publish:pickFile',
   publishCheck: 'publish:check',
   publishEnqueue: 'publish:enqueue',
+  publishEnqueueBatch: 'publish:enqueueBatch',
+  publishBatches: 'publish:batches',
+  publishVerifyBatch: 'publish:verifyBatch',
+  publishExportLog: 'publish:exportLog',
+  publishCancelBatch: 'publish:cancelBatch',
+  archiveList: 'archive:list',
+  archiveDefaults: 'archive:defaults',
+  archiveEnqueue: 'archive:enqueue',
+  archiveCancel: 'archive:cancel',
+  archiveRetry: 'archive:retry',
+  archiveRemove: 'archive:remove',
+  archiveVerify: 'archive:verify',
+  archiveClearFinished: 'archive:clearFinished',
+
+  publishDrafts: 'publish:drafts',
+  publishSaveDraft: 'publish:saveDraft',
+  publishClearDraft: 'publish:clearDraft',
+  publishRetryFailed: 'publish:retryFailed',
   publishJobs: 'publish:jobs',
   publishCancel: 'publish:cancel',
   publishRetry: 'publish:retry',
@@ -86,7 +110,8 @@ export const CH = {
   evToast: 'event:toast',
   evAccounts: 'event:accounts',
   evPublishJob: 'event:publishJob',
-  evPosts: 'event:posts'
+  evPosts: 'event:posts',
+  evVodJob: 'event:vodJob'
 } as const
 
 export type PollResult =
@@ -104,6 +129,8 @@ export interface Bootstrap {
   vods: Vod[]
   accounts: AccountState[]
   publishJobs: PublishJob[]
+  publishBatches: PublishBatch[]
+  vodJobs: VodArchiveJob[]
   posts: PostRecord[]
   appVersion: string
   isMock: boolean
@@ -194,6 +221,15 @@ export interface AppApi {
     pickFile(): Promise<{ path: string; check: MediaCheck } | null>
     check(path: string): Promise<MediaCheck>
     enqueue(req: PublishRequest): Promise<PublishJob[]>
+    enqueueBatch(req: PublishBatchRequest): Promise<{ batch: PublishBatch; jobs: PublishJob[] }>
+    batches(): Promise<PublishBatch[]>
+    verifyBatch(id: string): Promise<PublishJob[]>
+    exportLog(id: string): Promise<string | null>
+    cancelBatch(id: string): Promise<PublishJob[]>
+    retryFailed(id: string): Promise<PublishJob[]>
+    drafts(vodId: string): Promise<ClipSettings[]>
+    saveDraft(entry: ClipSettings): Promise<ClipSettings[]>
+    clearDraft(vodId: string, key: string): Promise<ClipSettings[]>
     jobs(): Promise<PublishJob[]>
     cancel(id: string): Promise<void>
     retry(id: string): Promise<void>
@@ -201,6 +237,17 @@ export interface AppApi {
     posts(): Promise<PostRecord[]>
     refreshMetrics(platforms?: SocialPlatform[]): Promise<PostRecord[]>
     removePost(id: string): Promise<PostRecord[]>
+  }
+
+  archive: {
+    list(): Promise<VodArchiveJob[]>
+    defaults(vodId: string): Promise<ArchiveDefaults>
+    enqueue(request: ArchiveRequest): Promise<VodArchiveJob[]>
+    cancel(id: string): Promise<void>
+    retry(id: string): Promise<void>
+    remove(id: string): Promise<VodArchiveJob[]>
+    verify(id: string): Promise<VodArchiveJob[]>
+    clearFinished(): Promise<VodArchiveJob[]>
   }
 
   openExternal(url: string): Promise<void>
@@ -214,4 +261,5 @@ export interface AppApi {
   onAccounts(cb: (accounts: AccountState[]) => void): () => void
   onPublishJob(cb: (job: PublishJob) => void): () => void
   onPosts(cb: (posts: PostRecord[]) => void): () => void
+  onVodJob(cb: (job: VodArchiveJob) => void): () => void
 }

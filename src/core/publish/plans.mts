@@ -166,6 +166,8 @@ export function youtubeInitBody(input: {
   tags?: string[]
   privacy: PublishPrivacy
   madeForKids?: boolean
+  /** 24 = Entertainment (clips), 20 = Gaming (full broadcasts). */
+  categoryId?: string
   disableComments?: boolean
 }): Record<string, unknown> {
   const title = clampText(input.title || deriveTitle(input.caption), CAPTION_LIMITS.youtube.title)
@@ -174,7 +176,7 @@ export function youtubeInitBody(input: {
       title,
       description: clampText(input.caption, CAPTION_LIMITS.youtube.caption),
       tags: (input.tags ?? []).slice(0, 15),
-      categoryId: '24'
+      categoryId: input.categoryId ?? '24'
     },
     status: {
       privacyStatus: youtubePrivacy(input.privacy),

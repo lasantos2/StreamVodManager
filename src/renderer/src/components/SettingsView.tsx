@@ -19,6 +19,7 @@ interface SettingsViewProps {
   onInstallTools: () => Promise<void>
   onPickTool: (kind: 'ytdlp' | 'ffmpeg') => Promise<void>
   onPickFolder: () => Promise<void>
+  onPickArchiveFolder: () => Promise<void>
   onConnect: () => void
   onDisconnect: () => void
   accounts: AccountState[]
@@ -188,6 +189,20 @@ export function SettingsView(props: SettingsViewProps): ReactNode {
             </Button>
           </div>
         </Field>
+        <Field
+          label="Archive folder"
+          hint="Full broadcasts are downloaded here while they upload to YouTube, then deleted — unless you ask to keep the file."
+        >
+          <div className="input-row">
+            <input className="input" value={settings.archiveDir || `${settings.outputDir}\Archive`} readOnly />
+            <Button variant="subtle" onClick={() => void props.onPickArchiveFolder()}>
+              Change…
+            </Button>
+            <Button variant="ghost" onClick={() => void api.openPath(settings.archiveDir || settings.outputDir)}>
+              Open
+            </Button>
+          </div>
+        </Field>
         <Field label="File name template" hint={`Tokens: ${TEMPLATE_TOKENS.join(' ')} — .mp4 is added automatically.`}>
           <div className="input-row">
             <input
@@ -301,6 +316,17 @@ export function SettingsView(props: SettingsViewProps): ReactNode {
             hint="If the stream already carries a vertical picture (portrait VOD, or a portrait feed pillarboxed inside the landscape frame), the 9:16 render uses that instead of the blur/crop reframe."
           />
         </div>
+      </Section>
+
+      <Section
+        title="Publishing limits"
+        description="The app sets no daily cap and does not space uploads out — a batch uploads as fast as the platforms accept it."
+      >
+        <p className="muted small">
+          When a platform answers with its own quota or rate-limit error, the queue pauses that platform and shows the
+          error on the job. It then retries by itself after midnight, so nothing is lost. YouTube's default quota
+          (about 6 uploads a day) is the limit you are most likely to meet.
+        </p>
       </Section>
 
       <Section

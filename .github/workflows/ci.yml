@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      network-checks:
+        description: Also run the real clip pipeline (downloads yt-dlp/ffmpeg and a public Twitch VOD)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A new push to the same branch cancels the push run that is still going, but a
+# manual run (a different event) is left alone.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  # The checks never launch Electron, so skip its ~100 MB binary download.
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+  npm_config_audit: 'false'
+  npm_config_fund: 'false'
+
+jobs:
+  checks:
+    name: checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows is the platform the app ships on; Ubuntu proves the logic and
+        # the bundler are not tied to it.
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build (main, preload, renderer)
+        run: npm run build
+
+      # Each suite is pure Node: no network, no ffmpeg, no login.
+      - name: Twitch payloads (markers, VODs)
+        run: npm run e2e-twitch
+
+      - name: Publishing rules (plans, OAuth, webhooks, defaults)
+        run: npm run e2e-publish
+
+      - name: Platform adapters (YouTube, TikTok, Instagram)
+        run: npm run e2e-adapters
+
+      - name: Batches (summaries, overrides, quota pauses)
+        run: npm run e2e-batch
+
+      - name: Archives (chunking, resume, metadata)
+        run: npm run e2e-archive
+
+  network-checks:
+    name: real clip pipeline (Windows, manual)
+    # Only when asked: it downloads yt-dlp/ffmpeg and a slice of a public Twitch VOD.
+    if: github.event_name == 'workflow_dispatch' && inputs.network-checks
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download yt-dlp and ffmpeg into resources/bin
+        run: npm run fetch-tools
+
+      - name: Download, cut, render 9:16 and probe
+        run: npm run e2e-cut
+
+      - name: Keep the rendered frames for review
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: clip-frames
+          path: resources/.tmp/e2e/
+          if-no-files-found: ignore
