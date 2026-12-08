@@ -21,7 +21,8 @@ win:
     - target: nsis
       arch:
         - x64
-  artifactName: ${productName}-${version}-setup.${ext}
+  # No spaces, so the download URL stays readable: StreamVodManager-0.1.0-setup.exe
+  artifactName: StreamVodManager-${version}-setup.${ext}
 
 nsis:
   oneClick: false

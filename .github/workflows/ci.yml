@@ -9,6 +9,8 @@ on:
         description: Also run the real clip pipeline (downloads yt-dlp/ffmpeg and a public Twitch VOD)
         type: boolean
         default: false
+  # Reused by release.yml so a release only happens when these checks pass.
+  workflow_call:
 
 permissions:
   contents: read
