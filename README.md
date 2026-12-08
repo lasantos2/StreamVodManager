@@ -52,7 +52,7 @@ Useful scripts:
 | `npm run e2e-batch` | Upload pacing/quota decisions, batch summaries, per-clip field inheritance, the CSV log |
 | `npm run e2e-twitch` | Twitch payload handling: the nested Get Stream Markers envelope, duration and VOD-id parsing (fixtures) |
 | `npm run e2e-adapters` | YouTube/TikTok/Instagram adapters against a stubbed `fetch`: URLs, headers, resume, polling, analytics parsing |
-| `npm run dist` | Builds a Windows installer into `dist/` (run `fetch-tools` first) |
+| `npm run dist` | Builds a Windows installer into `dist/` (run `fetch-tools` first); released builds come from Actions |
 
 `npm run dist` bundles `resources/bin` into the installer (~350 MB of ffmpeg/ffprobe/yt-dlp) so the app
 works offline on first run. If you prefer a small installer, empty `resources/bin` before building —
@@ -439,11 +439,28 @@ profile so your real settings stay untouched.
 | `npm run e2e-twitch` / `e2e-publish` / `e2e-adapters` / `e2e-batch` / `e2e-archive` | the logic suites — no network, no ffmpeg, no login (309 checks) |
 
 Electron's ~100 MB binary download is skipped (`ELECTRON_SKIP_BINARY_DOWNLOAD=1`) because the checks never
-launch the app, and the installer (`npm run dist`) stays local.
+launch the app.
 
 The real clip pipeline needs the network, so it is a manual run: **Actions → CI → Run workflow** with
 *network-checks* ticked. That job downloads yt-dlp and ffmpeg, cuts a 20 s slice of a public Twitch VOD,
 renders the 9:16 version, probes both files and uploads the frames as an artifact.
+
+### Releases
+
+`.github/workflows/release.yml` turns a green **main** into a download. It calls the same CI workflow
+first, so nothing is published unless every check passes, and then on `windows-latest` it:
+
+1. installs dependencies and fetches the yt-dlp/ffmpeg the installer bundles,
+2. reads the version from `package.json` and builds `StreamVodManager-<version>-setup.exe` with
+   electron-builder (`--publish never`),
+3. writes `SHA256SUMS.txt` and release notes (version, size, SHA-256, commit, run link),
+4. keeps the files as a workflow artifact and creates or updates the GitHub release tagged
+   `v<version>` — installer, `.blockmap`, `latest.yml` and `SHA256SUMS.txt`.
+
+Push to `main` to release. Bump `version` in `package.json` first if you want a new tag; re-running with
+the same version replaces that release's files. **Actions → Release → Run workflow** builds the same
+installer on demand — tick *dry-run* to get only the artifact, without touching the releases page.
+The download button on the website points at `/releases/latest`, so it always serves the newest one.
 
 ## Website (for app review and downloads)
 
