@@ -1,0 +1,127 @@
+name: Release
+
+# A green main becomes a downloadable Windows installer:
+#   push to main  -> tests -> installer -> GitHub release (tag v<package.json version>)
+#   manual run    -> same, or just the installer as a workflow artifact (dry run).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build the installer and keep it as an artifact, without creating a release
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    name: Tests
+    # The whole CI workflow: typecheck, build and the five suites on Ubuntu and Windows.
+    uses: ./.github/workflows/ci.yml
+
+  installer:
+    name: Windows installer
+    needs: tests
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        # Electron's binary is needed here: electron-builder packages it.
+        run: npm ci
+
+      - name: Download the tools the installer ships with (yt-dlp, ffmpeg)
+        run: npm run fetch-tools
+
+      - name: Read the version from package.json
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=v$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Bundle the app
+        run: npm run build
+
+      - name: Build the installer
+        # --publish never: this workflow uploads the files itself, once they are checksummed.
+        run: npx electron-builder --win --publish never
+
+      - name: Collect the installer, checksums and release notes
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $exe = Get-ChildItem dist -Filter '*-setup.exe' |
+            Where-Object { $_.Name -notlike '*__uninstaller*' } |
+            Select-Object -First 1
+          if (-not $exe) { throw 'electron-builder produced no installer' }
+
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          $size = [math]::Round($exe.Length / 1MB, 1)
+
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item $exe.FullName release\
+          "$hash *$($exe.Name)" | Out-File -FilePath release\SHA256SUMS.txt -Encoding utf8
+
+          $blockmap = "$($exe.FullName).blockmap"
+          if (Test-Path $blockmap) { Copy-Item $blockmap release\ }
+          if (Test-Path dist\latest.yml) { Copy-Item dist\latest.yml release\ }
+
+          $notes = @(
+            "Windows x64 installer for **Stream VOD Manager $env:VERSION**.",
+            '',
+            '| | |',
+            '| --- | --- |',
+            "| Installer | ``$($exe.Name)`` ($size MB) |",
+            "| SHA-256 | ``$hash`` |",
+            "| Built from | ``$env:GITHUB_SHA`` ($env:GITHUB_REF_NAME) |",
+            "| Workflow | run [$env:GITHUB_RUN_NUMBER]($env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID) |",
+            '',
+            'Download the installer, run it, and Windows SmartScreen may ask you to confirm: the build is',
+            'not code-signed, so choose **More info → Run anyway**.',
+            '',
+            'The installer unpacks yt-dlp and ffmpeg next to the app, so no extra downloads are needed.',
+            'Your Twitch login and connected accounts stay on your own PC (DPAPI-encrypted); nothing is sent',
+            'anywhere except to Twitch and the platforms you connect.'
+          )
+          $notes | Out-File -FilePath release-notes.md -Encoding utf8
+
+          Get-ChildItem release | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+
+      - name: Keep the installer as a workflow artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: stream-vod-manager-${{ steps.version.outputs.version }}-windows-x64
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish or update the GitHub release
+        # Skipped for a manual dry run; a push to main always publishes.
+        if: github.event_name == 'push' || inputs.dry-run == false
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Stream VOD Manager ${{ steps.version.outputs.version }}
+          body_path: release-notes.md
+          files: release/*
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          draft: false
+          prerelease: false
