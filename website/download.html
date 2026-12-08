@@ -44,22 +44,29 @@
       <section class="section tight">
         <div class="container">
           <!--
-            DOWNLOAD LINK: replace the href of the primary button below with your release URL before publishing.
-            Either a GitHub Releases page, or put the installer in website/downloads/ and point the button at
-            downloads/StreamVodManager-Setup.exe (relative link).
+            The buttons point at the latest GitHub release, which the Release workflow (Actions →
+            Release, on a push to main) creates: installer + blockmap + latest.yml + SHA256SUMS.txt.
+            The button links to /releases/latest, so the only thing to update per release is the version
+            and size text below (the SHA-256 is linked from the release itself).
           -->
           <div class="download-card">
             <div>
               <h2 style="margin-bottom: 6px">Version 0.1.0</h2>
               <p class="file">StreamVodManager-0.1.0-setup.exe · 235 MB · Windows x64</p>
               <p class="small muted" style="margin-top: 10px">
-                SHA-256:
-                <span class="mono">5a0d8c644f103e7fd7f3325fc1fbd68a8c60a71d21427f64058b9ba7a132cb95</span>
+                SHA-256: published with every build in
+                <a
+                  class="mono"
+                  href="https://github.com/lasantos2/StreamVodManager/releases/latest/download/SHA256SUMS.txt"
+                  rel="noopener"
+                  >SHA256SUMS.txt</a
+                >
+                and in the release notes.
               </p>
               <div class="btn-row" style="margin-top: 18px">
                 <a
                   class="btn btn-primary"
-                  href="https://github.com/REPLACE-WITH-YOUR-ACCOUNT/stream-vod-manager/releases/latest"
+                  href="https://github.com/lasantos2/StreamVodManager/releases/latest"
                   rel="noopener"
                   >Download for Windows</a
                 >
@@ -68,7 +75,7 @@
             </div>
             <div class="note">
               <strong>Not code-signed.</strong> Windows SmartScreen may show “Unrecognised app” the first time. Choose
-              “More info” → “Run anyway”, or check the SHA-256 above before running the installer.
+              “More info” → “Run anyway”, or check the SHA-256 from SHA256SUMS.txt before running the installer.
             </div>
           </div>
         </div>
