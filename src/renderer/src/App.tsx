@@ -14,6 +14,7 @@ import type {
   Settings,
   SocialPlatform,
   ToolStatus,
+  UpdateState,
   Vod,
   VodArchiveJob
 } from '@shared/types'
@@ -72,6 +73,7 @@ export default function App(): ReactNode {
   const [posts, setPosts] = useState<PostRecord[]>([])
   const [publishBatches, setPublishBatches] = useState<PublishBatch[]>([])
   const [vodJobs, setVodJobs] = useState<VodArchiveJob[]>([])
+  const [update, setUpdate] = useState<UpdateState>({ status: 'idle' })
   const [archiveVodId, setArchiveVodId] = useState<string | null>(null)
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const toastSeq = useRef(0)
@@ -100,6 +102,7 @@ export default function App(): ReactNode {
         setPublishBatches(data.publishBatches)
         setPosts(data.posts)
         setVodJobs(data.vodJobs)
+        setUpdate(data.update)
         setSelectedVodId(data.vods[0]?.id ?? null)
         // Tool probing runs in the background in the main process; ask for the result.
         void api.tools
@@ -119,6 +122,7 @@ export default function App(): ReactNode {
     const offPublishJob = api.onPublishJob((job) => setPublishJobs((prev) => upsertPublishJobs(prev, [job])))
     const offPosts = api.onPosts((list) => setPosts(list))
     const offVodJob = api.onVodJob((job) => setVodJobs((prev) => mergeBy(prev, [job])))
+    const offUpdate = api.updates.onState((state) => setUpdate(state))
     return () => {
       alive = false
       offJob()
@@ -129,6 +133,7 @@ export default function App(): ReactNode {
       offPublishJob()
       offPosts()
       offVodJob()
+      offUpdate()
     }
   }, [pushToast])
 
@@ -210,6 +215,38 @@ export default function App(): ReactNode {
     try {
       const dir = await api.dialog.pickFolder(settings?.outputDir)
       if (dir) await saveSettings({ outputDir: dir })
+    } catch (err) {
+      pushToast('error', errorMessage(err))
+    }
+  }
+
+  const checkUpdate = async (): Promise<void> => {
+    try {
+      setUpdate(await api.updates.check())
+    } catch (err) {
+      pushToast('error', errorMessage(err))
+    }
+  }
+
+  const downloadUpdate = async (): Promise<void> => {
+    try {
+      setUpdate(await api.updates.download())
+    } catch (err) {
+      pushToast('error', errorMessage(err))
+    }
+  }
+
+  const installUpdate = async (): Promise<void> => {
+    try {
+      await api.updates.install()
+    } catch (err) {
+      pushToast('error', errorMessage(err))
+    }
+  }
+
+  const dismissUpdate = async (): Promise<void> => {
+    try {
+      setUpdate(await api.updates.dismiss())
     } catch (err) {
       pushToast('error', errorMessage(err))
     }
@@ -391,6 +428,9 @@ export default function App(): ReactNode {
         activeJobs={activeJobs}
         activePublishes={publishJobs.filter((job) => ['queued', 'uploading', 'processing'].includes(job.status)).length}
         activeArchives={vodJobs.filter((job) => ['queued', 'downloading', 'uploading', 'processing'].includes(job.status)).length}
+        update={update}
+        onDownloadUpdate={() => void downloadUpdate()}
+        onInstallUpdate={() => void installUpdate()}
         onConnect={openConnect}
         onOpenSettings={() => setView('settings')}
       />
@@ -495,6 +535,11 @@ export default function App(): ReactNode {
             appVersion={boot.appVersion}
             paths={boot.paths}
             isMock={boot.isMock}
+            update={update}
+            onCheckUpdate={checkUpdate}
+            onDownloadUpdate={downloadUpdate}
+            onInstallUpdate={installUpdate}
+            onDismissUpdate={dismissUpdate}
             onSave={saveSettings}
             onInstallTools={installTools}
             onPickTool={pickTool}

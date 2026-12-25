@@ -157,6 +157,35 @@ export interface Settings {
   publicBaseUrl: string
   /** Secret Meta echoes back during webhook verification. */
   webhookVerifyToken: string
+  /** Look for a newer release quietly when the app starts. */
+  autoCheckUpdates: boolean
+  /** A version the user skipped: the chip and toast stay quiet for it. */
+  skippedUpdateVersion: string
+}
+
+export type UpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'up-to-date'
+  | 'error'
+  | 'unsupported'
+
+/** What the updater is doing, as the renderer sees it. */
+export interface UpdateState {
+  status: UpdateStatus
+  /** Version the update installs (or the version found on the last check). */
+  version?: string
+  /** 0..100 while downloading. */
+  percent?: number
+  /** Human-readable detail: the error text, or why updates are unavailable. */
+  message?: string
+  /** ISO time of the last finished check. */
+  checkedAt?: string
+  /** The user pressed "Skip this version" for the version on offer. */
+  skipped?: boolean
 }
 
 export interface EndpointStatus {

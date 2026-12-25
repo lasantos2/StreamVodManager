@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { app, BrowserWindow, Menu, shell } from 'electron'
@@ -7,7 +7,7 @@ import { isMock } from './mock'
 import { Store } from './store'
 import { registerIpc } from './ipc'
 import { JobQueue } from './jobs'
-import { MockJobQueue } from './mock'
+import { MockJobQueue, mockUpdateBackend } from './mock'
 import { ToolService } from './toolService'
 import { HelixApi } from './twitch/api'
 import { AuthManager } from './twitch/auth'
@@ -15,7 +15,9 @@ import { AccountsManager, type AccountsLike } from './publish/accounts'
 import { MockAccounts } from './publish/mock'
 import { Publisher } from './publish/publisher'
 import { ArchiveService } from './archive'
+import { UpdaterService, type UpdaterBackend } from './updater'
 import { EndpointService } from './endpoint'
+import { autoUpdater } from 'electron-updater'
 import { instagramAdapter } from './publish/instagram'
 import { tiktokAdapter } from './publish/tiktok'
 import { youtubeAdapter } from './publish/youtube'
@@ -28,6 +30,7 @@ let harnessStore: Store | null = null
 /** Set once accounts exist, so deep links that arrive early can be handled. */
 let accountsRef: AccountsLike | null = null
 let archiveRef: ArchiveService | null = null
+let updaterRef: UpdaterService | null = null
 const pendingDeepLinks: string[] = []
 
 app.setAppUserModelId('com.streamvodmanager.app')
@@ -155,6 +158,20 @@ async function bootstrap(): Promise<void> {
   })
   archiveRef = archive
 
+  const updater = new UpdaterService({
+    backend: isMock ? mockUpdateBackend() : electronUpdaterBackend(),
+    currentVersion: app.getVersion(),
+    // SVM_UPDATE_FEED makes a dev run behave like an installed app against a local feed.
+    packaged: app.isPackaged || (!app.isPackaged && Boolean(process.env.SVM_UPDATE_FEED)),
+    mock: isMock,
+    autoCheck: () => store.settings.autoCheckUpdates !== false,
+    skippedVersion: () => store.settings.skippedUpdateVersion ?? '',
+    onSkip: (version) => void store.saveSettings({ skippedUpdateVersion: version }),
+    emit: (state) => send(CH.evUpdate, state),
+    toast
+  })
+  updaterRef = updater
+
   // In mock mode the UI shows a fake Twitch user, so do not load the real token.
   if (!isMock) await auth.init()
 
@@ -168,6 +185,7 @@ async function bootstrap(): Promise<void> {
     accounts,
     publisher,
     archive,
+    updater,
     endpoint,
     getWindow: () => mainWindow,
     defaultOutputDir,
@@ -181,10 +199,53 @@ async function bootstrap(): Promise<void> {
   archive.start()
 
   createWindow()
+  // One quiet check shortly after the window opens (installed builds only).
+  updater.start()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+}
+
+/**
+ * electron-updater's autoUpdater as an `UpdaterBackend`. Nothing downloads by
+ * itself (`autoDownload = false`); a downloaded update installs when the app
+ * is closed normally, or at once from "Restart to update".
+ */
+function electronUpdaterBackend(): UpdaterBackend {
+  autoUpdater.autoDownload = false
+  autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.allowDowngrade = false
+  autoUpdater.allowPrerelease = false
+
+  // Dev-only test hook: point the updater at a local feed (see README, Continuous integration → checks).
+  // electron-updater reads dev-app-update.yml from the project root in a development run.
+  const feed = process.env.SVM_UPDATE_FEED
+  if (feed && !app.isPackaged) {
+    const config = ['provider: generic', `url: ${feed}`, 'updaterCacheDirName: stream-vod-manager-updater-dev', ''].join('\n')
+    writeFileSync(join(app.getAppPath(), 'dev-app-update.yml'), config, 'utf8')
+    autoUpdater.forceDevUpdateConfig = true
+  }
+
+  return {
+    on: (event, listener) => {
+      autoUpdater.on(event, (...args: unknown[]) => {
+        if (event === 'update-available' || event === 'update-downloaded') {
+          listener({ version: (args[0] as { version?: string } | undefined)?.version })
+        } else if (event === 'download-progress') {
+          listener({ percent: (args[0] as { percent?: number } | undefined)?.percent })
+        } else if (event === 'error') {
+          const error = args[0]
+          listener({ error: error instanceof Error ? error.message : String(error) })
+        } else {
+          listener()
+        }
+      })
+    },
+    checkForUpdates: () => autoUpdater.checkForUpdates(),
+    downloadUpdate: () => autoUpdater.downloadUpdate(),
+    quitAndInstall: () => autoUpdater.quitAndInstall(false, true)
+  }
 }
 
 function createWindow(): void {
@@ -287,6 +348,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     // Stop an archive download or upload cleanly; both resume on the next run.
     archiveRef?.stop()
+    updaterRef?.stop()
     if (process.platform !== 'darwin') app.quit()
   })
 }

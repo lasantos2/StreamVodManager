@@ -3,6 +3,7 @@
  * without a Twitch app. Nothing here runs in a normal build.
  */
 import type { AuthState, ClipSpec, Job, Marker, Vod } from '@shared/types'
+import type { UpdatePayload, UpdaterBackend } from './updater'
 
 export const isMock = process.env.SVM_MOCK === '1'
 
@@ -191,5 +192,44 @@ export class MockJobQueue {
   clearFinished(): Job[] {
     this.jobs = this.jobs.filter((j) => ['queued', 'downloading', 'cutting', 'rendering'].includes(j.status))
     return this.list()
+  }
+}
+
+/**
+ * Fake update feed for `SVM_MOCK=1 SVM_UPDATE=1`: check finds 0.2.1 after a
+ * beat, download reports progress and then finishes. Mirrors the events
+ * electron-updater's autoUpdater emits, so the real UpdaterService runs.
+ */
+export function mockUpdateBackend(offerVersion = '0.2.1'): UpdaterBackend {
+  const listeners = new Map<string, Array<(payload?: UpdatePayload) => void>>()
+  const fire = (event: string, payload?: UpdatePayload): void => {
+    for (const listener of listeners.get(event) ?? []) listener(payload)
+  }
+  const later = (ms: number, fn: () => void): void => {
+    setTimeout(fn, ms)
+  }
+
+  return {
+    on: (event, listener) => {
+      const list = listeners.get(event) ?? []
+      list.push(listener)
+      listeners.set(event, list)
+    },
+    checkForUpdates: async () => {
+      later(120, () => fire('checking-for-update'))
+      later(450, () => fire('update-available', { version: offerVersion }))
+      return null
+    },
+    downloadUpdate: async () => {
+      for (let percent = 10; percent <= 90; percent += 10) {
+        later(percent * 12, () => fire('download-progress', { percent }))
+      }
+      later(1150, () => fire('download-progress', { percent: 100 }))
+      later(1300, () => fire('update-downloaded', { version: offerVersion }))
+      return null
+    },
+    quitAndInstall: () => {
+      // Nothing to quit in the mock harness.
+    }
   }
 }

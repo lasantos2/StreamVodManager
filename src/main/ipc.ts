@@ -18,6 +18,7 @@ import type {
   SocialPlatform,
   ToolInfo,
   ToolStatus,
+  UpdateState,
   Vod,
   VodArchiveJob
 } from '@shared/types'
@@ -31,6 +32,7 @@ import type { AccountsLike } from './publish/accounts'
 import type { EndpointService } from './endpoint'
 import type { Publisher } from './publish/publisher'
 import type { ArchiveService } from './archive'
+import type { UpdaterService } from './updater'
 import { fetchVodInfo } from '@core/downloader.mts'
 import { normalizeRedirectUri } from '@core/publish/plans.mts'
 import { isMock, MockJobQueue, mockAuth, mockMarkers, mockVods } from './mock'
@@ -45,6 +47,7 @@ export interface IpcDeps {
   accounts: AccountsLike
   publisher: Publisher
   archive: ArchiveService
+  updater: UpdaterService
   endpoint: EndpointService
   getWindow: () => BrowserWindow | null
   defaultOutputDir: string
@@ -170,7 +173,7 @@ function sanitiseClip(raw: unknown): ClipDraftInput {
 }
 
 export function registerIpc(deps: IpcDeps): void {
-  const { store, auth, api, jobs, tools, mockJobs, accounts, publisher, archive, endpoint, toast } = deps
+  const { store, auth, api, jobs, tools, mockJobs, accounts, publisher, archive, updater, endpoint, toast } = deps
   const win = (): BrowserWindow | null => deps.getWindow()
 
   const on = <T>(channel: string, handler: (...args: unknown[]) => Promise<T>): void => {
@@ -209,6 +212,7 @@ export function registerIpc(deps: IpcDeps): void {
     publishBatches: publisher.batches().map((view) => view.batch),
     vodJobs: archive.list(),
     posts: publisher.posts(),
+    update: updater.state(),
     appVersion: app.getVersion(),
     isMock,
     paths: { userData: store.dir, binDir: deps.binDir, defaultOutputDir: deps.defaultOutputDir }
@@ -595,6 +599,22 @@ export function registerIpc(deps: IpcDeps): void {
 
   on<VodArchiveJob[]>(CH.archiveClearFinished, async () => archive.clearFinished())
 
+  // ---- updates -----------------------------------------------------------
+
+  on<UpdateState>(CH.updatesState, async () => updater.state())
+
+  // A manual check: clears a skipped version and reports errors to the user.
+  on<UpdateState>(CH.updatesCheck, async () => updater.check(true))
+
+  on<UpdateState>(CH.updatesDownload, async () => updater.download())
+
+  on<UpdateState>(CH.updatesDismiss, async () => updater.dismiss())
+
+  on<void>(CH.updatesInstall, async () => {
+    // Quits, runs the downloaded installer and reopens the app.
+    updater.install()
+  })
+
   // ---- settings + dialogs ------------------------------------------------
 
   on(CH.settingsGet, async () => store.settings)
@@ -616,6 +636,7 @@ export function registerIpc(deps: IpcDeps): void {
     if (patch.defaultTailSec !== undefined) next.defaultTailSec = clampNumber(patch.defaultTailSec, 0, 1800, 0)
     if (patch.concurrency !== undefined) next.concurrency = clampNumber(patch.concurrency, 1, 4, 1)
     if (typeof patch.cookieFile === 'string') next.cookieFile = patch.cookieFile.trim()
+    if (typeof patch.autoCheckUpdates === 'boolean') next.autoCheckUpdates = patch.autoCheckUpdates
     if (typeof patch.archiveDir === 'string') next.archiveDir = patch.archiveDir.trim()
     if (typeof patch.ytDlpPath === 'string') next.ytDlpPath = patch.ytDlpPath.trim()
     if (typeof patch.ffmpegPath === 'string') next.ffmpegPath = patch.ffmpegPath.trim()

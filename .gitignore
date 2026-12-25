@@ -3,6 +3,8 @@ out/
 dist/
 resources/bin/
 resources/.tmp/
+# Written by SVM_UPDATE_FEED dev runs only.
+dev-app-update.yml
 *.log
 .DS_Store
 .env
