@@ -1,7 +1,7 @@
 {
   "name": "stream-vod-manager",
   "productName": "Stream VOD Manager",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Turn Twitch stream markers into downloadable short clips",
   "author": "Stream VOD Manager",

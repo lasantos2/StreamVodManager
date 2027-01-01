@@ -491,8 +491,9 @@ install still shows the SmartScreen warning.
 
 ## Website (for app review and downloads)
 
-`website/` is a self-contained static site — no build step, no framework — with the pages platforms review
-ask for:
+The site is live at **https://streamvodmanager.dazookrew.online/** (Vercel). It is operated by Dazookrew,
+the name the Terms of Service use for "we", "us" and "our". `website/` is a self-contained static site — no
+build step, no framework — with the pages platforms review ask for:
 
 | Page | What it is for |
 | --- | --- |

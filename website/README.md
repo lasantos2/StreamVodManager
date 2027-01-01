@@ -41,37 +41,64 @@ preset is needed.
 Any other static host works the same way: Netlify drop, GitHub Pages, Cloudflare Pages, or a normal web
 server. Just serve this folder as the document root.
 
-## Replace these placeholders before publishing
+## Live site
+
+The site is deployed at **https://streamvodmanager.dazookrew.online/** (Vercel). `robots.txt`, `sitemap.xml`
+and the policy pages name that URL; change them together if you ever move it. The separate host
+`vodman.dazookrew.online` used in the app's optional callback-endpoint docs is a different thing (the OAuth
+tunnel), not this website.
+
+## Still to fill in
 
 1. **Contact email** — `support@dazookrew.online` appears in the footer of every page, in `privacy.html`,
    `terms.html`, `tiktok.html` and `support.html`. Use a mailbox you actually monitor: platform reviewers do
    write to it.
-2. **Download link** — `download.html` currently points at
-   `https://github.com/REPLACE-WITH-YOUR-ACCOUNT/stream-vod-manager/releases/latest`. Point it at your release
-   page, or put the installer in `website/downloads/` and link it relatively. GitHub Releases is the usual home
-   for a ~235 MB installer (Vercel should not serve it).
-3. **Version, size and SHA-256** on `download.html` when you cut a new build:
-   `sha256sum "dist/Stream VOD Manager-0.1.0-setup.exe"`.
-4. **Domain** — `robots.txt` and `sitemap.xml` reference `https://vodman.dazookrew.online`; change them if you
-   host elsewhere.
-5. **Demo video (required for the TikTok review)** — `tiktok.html` links to
+2. **Version and size** on `download.html` when you cut a new build. The download button points at
+   `/releases/latest` and the checksum link at that release's `SHA256SUMS.txt`, so neither needs editing; only the
+   `Version 0.x.y` heading, the installer name and the size text do.
+3. **Demo video (required for the TikTok review)** — `tiktok.html` links to
    `https://youtu.be/REPLACE-WITH-DEMO-VIDEO` in the "Watch the demo" card. Record the flow with
    `docs/demo-video.md` (shot list, narration, prerequisites), upload it to YouTube as **Unlisted**, then replace
    that `href`. The same file shows the `<video>` snippet if you would rather host the MP4 next to the site.
-6. **Governing law** in `terms.html` §12 — replace the generic wording with your jurisdiction if you have one.
+4. **Governing law** in `terms.html` §12 — it names Dazookrew as the operator; add the jurisdiction if you have
+   one.
+
+## The app icon
+
+One file is the icon everywhere: **`website/assets/icon.png`** (1024×1024 PNG, white tile with black markers and
+a play triangle). The exact same bytes are `build/icon.png`, which electron-builder turns into the Windows exe
+and installer icon, and every page uses it as the favicon and the header/footer logo. Upload that same file as
+the **App icon** in the TikTok developer portal's Basic Info so Basic Info, the website and the browser tab all
+show one icon. If the icon ever changes, change it in both places (`build/icon.png` and `website/assets/icon.png`)
+and bump the version.
 
 ## What to paste into the TikTok developer portal
 
-After deploying at, say, `https://vodman.dazookrew.online`:
+The site is live at `https://streamvodmanager.dazookrew.online/` (Vercel's clean URLs mean `/terms` and
+`/privacy` work as well as the `.html` paths):
 
 | Field | Value |
 | --- | --- |
-| App website / Website URL | `https://vodman.dazookrew.online/` |
-| Description / use case | "Desktop tool that turns a streamer's own Twitch stream markers into short vertical clips and publishes them to the creator's own TikTok account, with per-post analytics." |
-| Privacy policy URL | `https://vodman.dazookrew.online/privacy.html` |
-| Terms of service URL | `https://vodman.dazookrew.online/terms.html` |
-| Support email | the address you set in step 1 |
-| Additional details / reviewer notes | link `https://vodman.dazookrew.online/tiktok.html` — it explains each scope, the posting flow and the data handling |
+| App name | `Stream VOD Manager` |
+| App icon | the file `website/assets/icon.png` (same as `build/icon.png` and the favicon) |
+| App website / Website URL | `https://streamvodmanager.dazookrew.online/` |
+| Privacy policy URL | `https://streamvodmanager.dazookrew.online/privacy` |
+| Terms of service URL | `https://streamvodmanager.dazookrew.online/terms` |
+| Support email | `support@dazookrew.online` |
+| Additional details / reviewer notes | `https://streamvodmanager.dazookrew.online/tiktok` — explains each scope, the posting flow and the data handling |
+
+**App description** (paste as-is; it says what the app and the website are and how the TikTok part works):
+
+> Stream VOD Manager is a Windows desktop app, with an information website at
+> https://streamvodmanager.dazookrew.online, for Twitch streamers who mark highlights while they are live. How it
+> works: you sign in with your own Twitch account, and the app lists your past broadcasts and the stream markers
+> on them. It downloads only the seconds around a marker and cuts each one into a short clip on your own PC
+> using yt-dlp and ffmpeg, optionally rendering a 9:16 version. From the app you can publish a finished clip to
+> platforms you have connected with your own accounts. For TikTok it uses the Content Posting API: you authorise
+> the app through TikTok's login (user.info.basic, video.upload and video.publish), the app uploads the clip
+> directly to your TikTok account, and with video.list it reads the views, likes and comments of your own
+> TikTok videos. Nothing is uploaded until you press Post, tokens are stored encrypted on your PC, and the
+> website itself has no login and stores nothing.
 
 Reviewers should be able to open every page without an account, in English, on HTTPS. The site has no login,
 no cookies and no tracking, which is exactly what the review checks for.
