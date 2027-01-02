@@ -61,7 +61,9 @@ export function defaultSettings(defaultOutputDir: string): Settings {
     instagramRedirectUri: '',
     localEndpointEnabled: false,
     publicBaseUrl: '',
-    webhookVerifyToken: ''
+    webhookVerifyToken: '',
+    autoCheckUpdates: true,
+    skippedUpdateVersion: ''
   }
 }
 

@@ -1,4 +1,10 @@
 appId: com.streamvodmanager.app
+
+# The feed electron-updater reads (written into resources/app-update.yml).
+publish:
+  - provider: github
+    owner: lasantos2
+    repo: StreamVodManager
 productName: Stream VOD Manager
 copyright: Copyright © 2026 Stream VOD Manager
 

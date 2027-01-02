@@ -71,6 +71,9 @@ jobs:
       - name: Archives (chunking, resume, metadata)
         run: npm run e2e-archive
 
+      - name: Updates (state machine, wording)
+        run: npm run e2e-update
+
   network-checks:
     name: real clip pipeline (Windows, manual)
     # Only when asked: it downloads yt-dlp/ffmpeg and a slice of a public Twitch VOD.

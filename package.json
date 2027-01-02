@@ -1,7 +1,7 @@
 {
   "name": "stream-vod-manager",
   "productName": "Stream VOD Manager",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Turn Twitch stream markers into downloadable short clips",
   "author": "Stream VOD Manager",
@@ -13,12 +13,13 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "fetch-tools": "node scripts/fetch-tools.mjs",
     "e2e-cut": "node scripts/e2e-cut.mts",
-    "dist": "npm run build && electron-builder --win",
+    "dist": "npm run build && electron-builder --win --publish never",
     "e2e-publish": "node scripts/e2e-publish.mts",
     "e2e-adapters": "node scripts/e2e-adapters.mts",
     "e2e-twitch": "node scripts/e2e-twitch.mts",
     "e2e-batch": "node scripts/e2e-batch.mts",
-    "e2e-archive": "node scripts/e2e-archive.mts"
+    "e2e-archive": "node scripts/e2e-archive.mts",
+    "e2e-update": "node scripts/e2e-update.mts"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
@@ -32,5 +33,8 @@
     "react-dom": "^19.3.1",
     "typescript": "^5.9.3",
     "vite": "^8.3.8"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

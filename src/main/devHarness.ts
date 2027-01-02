@@ -104,6 +104,10 @@ export async function attachHarness(win: BrowserWindow, deps: HarnessDeps): Prom
   async function runShots(): Promise<void> {
     if (!folder) return
     const mock = process.env.SVM_MOCK === '1'
+    if (process.env.SVM_UPDATE_ONLY === '1') {
+      await runUpdateFlow()
+      return
+    }
 
     await shot('01-broadcasts')
     console.log('[harness] first marker row: ' + String(await run("document.querySelector('.marker-sub')?.textContent")))
@@ -357,7 +361,67 @@ export async function attachHarness(win: BrowserWindow, deps: HarnessDeps): Prom
     await shot('11-credential-warning')
     await run(`document.querySelector('.instagram-hosting')?.scrollIntoView({ block: 'start' })`)
     await shot('12-meta-endpoint')
+    if (process.env.SVM_UPDATE === '1') await runUpdateFlow()
     console.log(`[harness] screenshots written to ${folder}`)
+  }
+
+  /**
+   * The update flow through the real UI: Settings → Check for updates, then the
+   * top-bar chip (download with progress, then "Restart to update"). It never
+   * clicks the restart button: in a dev-feed run that would install a build.
+   * Mock mode uses the mock backend; `SVM_UPDATE_FEED` points a dev build at a
+   * local folder served over http.
+   */
+  async function runUpdateFlow(): Promise<void> {
+    type Snapshot = { status: string; version?: string; percent?: number; message?: string; skipped?: boolean }
+    const snapshot = async (): Promise<Snapshot> =>
+      (await run(`window.api.updates.state()`)) as Snapshot
+    const statusText = `document.querySelector('.update-panel .update-main .muted')?.textContent || ''`
+    const chipText = `document.querySelector('.update-chip')?.textContent || ''`
+    const until = async (done: (state: Snapshot) => boolean, timeoutMs: number): Promise<Snapshot> => {
+      const startedAt = Date.now()
+      let state = await snapshot()
+      while (!done(state) && Date.now() - startedAt < timeoutMs) {
+        await sleep(200)
+        state = await snapshot()
+      }
+      return state
+    }
+
+    await run(`document.querySelector('[data-view="settings"]').click()`)
+    await waitFor(`document.querySelector('.update-panel')`, 15_000)
+    await run(`document.querySelector('.update-panel')?.scrollIntoView({ block: 'center' })`)
+
+    const clicked = await run(`(() => {
+      const button = [...document.querySelectorAll('.update-panel button')].find((b) => /Check for updates/i.test(b.textContent || ''))
+      if (!button) return 'no check button'
+      button.click()
+      return 'clicked check'
+    })()`)
+    console.log(`[harness] update check: ${clicked}`)
+    await sleep(250)
+    const settled = (state: Snapshot): boolean => state.status !== 'idle' && state.status !== 'checking'
+    const checked = await until(settled, 90_000)
+    await sleep(250)
+    console.log(`[harness] update after check: ${JSON.stringify(checked)}`)
+    console.log(`[harness] update status line: ${await run(statusText)}`)
+    await shot('13-update-settings')
+
+    if (checked.status !== 'available') return
+    console.log(`[harness] update chip: ${await run(chipText)}`)
+    await shot('14-update-chip-available')
+
+    // Click the chip: starts the download (the Settings button does the same).
+    await run(`document.querySelector('.update-chip')?.click()`)
+    const during = await until((state) => state.status !== 'available', 30_000)
+    console.log(`[harness] update downloading: ${JSON.stringify(during)}`)
+    await shot('15-update-chip-downloading')
+
+    const after = await until((state) => state.status !== 'downloading', 240_000)
+    console.log(`[harness] update finished: ${JSON.stringify(after)}`)
+    console.log(`[harness] update chip now: ${await run(chipText)}`)
+    await run(`document.querySelector('.update-panel')?.scrollIntoView({ block: 'center' })`)
+    await shot('16-update-ready')
   }
 
   async function runSelfTest(): Promise<void> {

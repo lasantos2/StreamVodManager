@@ -22,6 +22,7 @@ import type {
   Settings,
   SocialPlatform,
   ToolStatus,
+  UpdateState,
   Vod,
   VodArchiveJob
 } from '../shared/types'
@@ -133,6 +134,15 @@ const api: AppApi = {
     remove: (id: string) => invoke<VodArchiveJob[]>(CH.archiveRemove, id),
     verify: (id: string) => invoke<VodArchiveJob[]>(CH.archiveVerify, id),
     clearFinished: () => invoke<VodArchiveJob[]>(CH.archiveClearFinished)
+  },
+
+  updates: {
+    state: () => invoke<UpdateState>(CH.updatesState),
+    check: () => invoke<UpdateState>(CH.updatesCheck),
+    download: () => invoke<UpdateState>(CH.updatesDownload),
+    install: () => invoke<void>(CH.updatesInstall),
+    dismiss: () => invoke<UpdateState>(CH.updatesDismiss),
+    onState: (callback) => subscribe<UpdateState>(CH.evUpdate, callback)
   },
 
   openExternal: (url: string) => invoke<void>(CH.openExternal, url),

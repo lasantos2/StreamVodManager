@@ -21,6 +21,7 @@ import type {
   Settings,
   SocialPlatform,
   ToolStatus,
+  UpdateState,
   Vod,
   VodPage
 } from './types'
@@ -111,7 +112,14 @@ export const CH = {
   evAccounts: 'event:accounts',
   evPublishJob: 'event:publishJob',
   evPosts: 'event:posts',
-  evVodJob: 'event:vodJob'
+  evVodJob: 'event:vodJob',
+
+  updatesState: 'updates:state',
+  updatesCheck: 'updates:check',
+  updatesDownload: 'updates:download',
+  updatesInstall: 'updates:install',
+  updatesDismiss: 'updates:dismiss',
+  evUpdate: 'event:update'
 } as const
 
 export type PollResult =
@@ -132,6 +140,7 @@ export interface Bootstrap {
   publishBatches: PublishBatch[]
   vodJobs: VodArchiveJob[]
   posts: PostRecord[]
+  update: UpdateState
   appVersion: string
   isMock: boolean
   paths: { userData: string; binDir: string; defaultOutputDir: string }
@@ -248,6 +257,18 @@ export interface AppApi {
     remove(id: string): Promise<VodArchiveJob[]>
     verify(id: string): Promise<VodArchiveJob[]>
     clearFinished(): Promise<VodArchiveJob[]>
+  }
+
+  updates: {
+    state(): Promise<UpdateState>
+    /** A manual check: clears a skipped version and reports errors. */
+    check(): Promise<UpdateState>
+    download(): Promise<UpdateState>
+    /** Quits, installs the downloaded update and reopens the app. */
+    install(): Promise<void>
+    /** Hides this version until a newer one is released. */
+    dismiss(): Promise<UpdateState>
+    onState(cb: (state: UpdateState) => void): () => void
   }
 
   openExternal(url: string): Promise<void>

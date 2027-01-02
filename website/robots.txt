@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://vodman.dazookrew.online/sitemap.xml
+Sitemap: https://streamvodmanager.dazookrew.online/sitemap.xml

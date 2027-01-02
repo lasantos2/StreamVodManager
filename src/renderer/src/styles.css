@@ -2445,3 +2445,68 @@ textarea {
 .archive-status.is-queued {
   color: var(--text-2, #9aa3b2);
 }
+
+/* ---- updates ------------------------------------------------------------ */
+
+.update-chip {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--accent, #7c5cff);
+  background: color-mix(in srgb, var(--accent, #7c5cff) 16%, var(--panel-3));
+  color: var(--text, #e8eaf0);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.update-chip:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent, #7c5cff) 28%, var(--panel-3));
+}
+
+.update-chip:disabled {
+  cursor: default;
+}
+
+.update-chip.is-downloaded {
+  border-color: #2d6b48;
+  background: color-mix(in srgb, #3aa76d 22%, var(--panel-3));
+}
+
+.update-chip-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--accent, #7c5cff) 34%, transparent);
+  pointer-events: none;
+  transition: width 0.2s ease;
+}
+
+.update-chip-text {
+  position: relative;
+}
+
+.update-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.update-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}

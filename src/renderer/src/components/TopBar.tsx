@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import type { AuthState } from '@shared/types'
+import type { AuthState, UpdateState } from '@shared/types'
+import { describeUpdate, updateChip } from '@core/updates.mts'
 import { Button } from './ui'
 
 export type View = 'vods' | 'archive' | 'publish' | 'queue' | 'settings'
@@ -11,6 +12,9 @@ interface TopBarProps {
   activeJobs: number
   activePublishes: number
   activeArchives: number
+  update: UpdateState
+  onDownloadUpdate: () => void
+  onInstallUpdate: () => void
   onConnect: () => void
   onOpenSettings: () => void
 }
@@ -49,6 +53,7 @@ export function TopBar(props: TopBarProps): ReactNode {
       </nav>
 
       <div className="topbar-right">
+        <UpdateChip update={props.update} onDownload={props.onDownloadUpdate} onInstall={props.onInstallUpdate} />
         {connected && auth.user ? (
           <button type="button" className="account-chip" onClick={props.onOpenSettings} title="Twitch account">
             {auth.user.profileImageUrl ? (
@@ -66,5 +71,26 @@ export function TopBar(props: TopBarProps): ReactNode {
         )}
       </div>
     </header>
+  )
+}
+
+/** Shows only when there is something to do: update found, downloading, or ready to install. */
+function UpdateChip(props: { update: UpdateState; onDownload: () => void; onInstall: () => void }): ReactNode {
+  const { update } = props
+  const label = updateChip(update)
+  if (!label) return null
+  const busy = update.status === 'downloading' || update.status === 'checking'
+  const percent = Math.min(100, Math.max(0, Math.round(update.percent ?? 0)))
+  return (
+    <button
+      type="button"
+      className={`update-chip is-${update.status}`}
+      title={describeUpdate(update)}
+      disabled={busy}
+      onClick={() => (update.status === 'downloaded' ? props.onInstall() : props.onDownload())}
+    >
+      {update.status === 'downloading' ? <span className="update-chip-fill" style={{ width: `${percent}%` }} /> : null}
+      <span className="update-chip-text">{label}</span>
+    </button>
   )
 }

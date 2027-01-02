@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { AccountState, AuthState, ConnectStart, Settings, SocialPlatform, ToolStatus } from '@shared/types'
+import type { AccountState, AuthState, ConnectStart, Settings, SocialPlatform, ToolStatus, UpdateState } from '@shared/types'
 import type { Bootstrap } from '@shared/api'
+import { describeUpdate } from '@core/updates.mts'
 import { api } from '../api'
 import { dateTime } from '../format'
 import { Button, Field, Pill, Section, Spinner, Toggle } from './ui'
@@ -15,6 +16,11 @@ interface SettingsViewProps {
   appVersion: string
   paths: Bootstrap['paths']
   isMock: boolean
+  update: UpdateState
+  onCheckUpdate: () => Promise<void>
+  onDownloadUpdate: () => Promise<void>
+  onInstallUpdate: () => Promise<void>
+  onDismissUpdate: () => Promise<void>
   onSave: (patch: Partial<Settings>) => Promise<void>
   onInstallTools: () => Promise<void>
   onPickTool: (kind: 'ytdlp' | 'ffmpeg') => Promise<void>
@@ -352,7 +358,50 @@ export function SettingsView(props: SettingsViewProps): ReactNode {
         </Field>
       </Section>
 
-      <Section title="About">
+      <Section
+        title="About & updates"
+        description="The version you are running, and where new versions come from: the latest GitHub release."
+      >
+        <div className="update-panel">
+          <div className="update-row">
+            <div className="update-main">
+              <strong>Stream VOD Manager {props.appVersion}</strong>
+              <span className="muted small">{describeUpdate(props.update)}</span>
+            </div>
+            <div className="row">
+              {props.update.status === 'available' ? (
+                <Button variant="primary" onClick={() => void props.onDownloadUpdate()}>
+                  Download update
+                </Button>
+              ) : null}
+              {props.update.status === 'downloaded' ? (
+                <Button variant="primary" onClick={() => void props.onInstallUpdate()}>
+                  Restart to update
+                </Button>
+              ) : null}
+              <Button
+                variant="subtle"
+                onClick={() => void props.onCheckUpdate()}
+                disabled={props.update.status === 'checking' || props.update.status === 'downloading'}
+              >
+                {props.update.status === 'checking' ? 'Checking…' : 'Check for updates'}
+              </Button>
+            </div>
+          </div>
+          {props.update.status === 'available' && props.update.version && !props.update.skipped ? (
+            <div className="row">
+              <Button size="sm" variant="ghost" onClick={() => void props.onDismissUpdate()}>
+                Skip this version ({props.update.version})
+              </Button>
+            </div>
+          ) : null}
+          <Toggle
+            checked={settings.autoCheckUpdates}
+            onChange={(value) => void props.onSave({ autoCheckUpdates: value })}
+            label="Check for updates when the app starts"
+            hint="A quiet check a few seconds after the window opens. Nothing is downloaded until you ask."
+          />
+        </div>
         <div className="kv">
           <span className="muted">Version</span>
           <span>{props.appVersion}</span>

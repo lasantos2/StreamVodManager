@@ -424,6 +424,11 @@ PowerShell equivalent: `$env:SVM_MOCK=1; $env:SVM_SHOT='C:/tmp/shots'; ./node_mo
 `SVM_ARCHIVE=1 SVM_ONLY_ARCHIVE=1` runs just the Archive pass: pick a broadcast, archive it with the
 mock downloader, and screenshot the form, the progress card and the finished job.
 
+`SVM_UPDATE=1` runs the update pass at the end (check → chip → download → ready, never the restart),
+and `SVM_UPDATE=1 SVM_UPDATE_ONLY=1` runs only that. With `SVM_MOCK=1` the mock feed offers 0.2.1. Add
+`SVM_UPDATE_FEED=http://127.0.0.1:<port>` (dev runs only) to point the real updater at any static folder
+that holds a `latest.yml` and an installer — electron-updater writes `dev-app-update.yml` for that run.
+
 `SVM_MOCK_AUTH=off` renders the signed-out screens, and `SVM_USER_DATA` points the app at a throwaway
 profile so your real settings stay untouched.
 
@@ -436,7 +441,7 @@ profile so your real settings stay untouched.
 | `npm ci` | the lockfile installs cleanly |
 | `npm run typecheck` | both TypeScript projects compile |
 | `npm run build` | main, preload and renderer bundle |
-| `npm run e2e-twitch` / `e2e-publish` / `e2e-adapters` / `e2e-batch` / `e2e-archive` | the logic suites — no network, no ffmpeg, no login (309 checks) |
+| `npm run e2e-twitch` / `e2e-publish` / `e2e-adapters` / `e2e-batch` / `e2e-archive` / `e2e-update` | the logic suites — no network, no ffmpeg, no login (500 checks) |
 
 Electron's ~100 MB binary download is skipped (`ELECTRON_SKIP_BINARY_DOWNLOAD=1`) because the checks never
 launch the app.
@@ -462,10 +467,33 @@ the same version replaces that release's files. **Actions → Release → Run wo
 installer on demand — tick *dry-run* to get only the artifact, without touching the releases page.
 The download button on the website points at `/releases/latest`, so it always serves the newest one.
 
+### Updates
+
+An installed app updates itself from those releases (`electron-updater`, fed by `latest.yml`):
+
+- **On start** — 8 seconds after the window opens, a quiet check asks GitHub for the latest release.
+  Nothing is shown when it is up to date, and a failed check is silent (the state stays in Settings).
+- **When there is a newer version** — a chip appears in the top bar (**Update v0.3.0**) and a toast
+  says so once. Click the chip, or **Settings → About & updates → Download update**, to fetch it with
+  progress (**Downloading 42%**), then **Restart to update** quits, installs and reopens the app.
+  A downloaded update also installs when you close the app normally. Nothing is downloaded or
+  restarted without that click.
+- **Settings → About & updates** shows the running version, the status line (up to date and when it
+  last checked, update available, downloading, ready, or the error in plain words), **Check for
+  updates**, **Skip this version** and the **Check for updates when the app starts** toggle.
+- **Skip this version** remembers that version: the chip and toast stay quiet until a newer release
+  appears. A manual **Check for updates** clears the skip.
+- Only stable releases are offered, and never a downgrade.
+
+0.2.0 is the first build that can update itself — install it once by hand from the releases page;
+every later release arrives through the chip. The installer is not code-signed, so that first manual
+install still shows the SmartScreen warning.
+
 ## Website (for app review and downloads)
 
-`website/` is a self-contained static site — no build step, no framework — with the pages platforms review
-ask for:
+The site is live at **https://streamvodmanager.dazookrew.online/** (Vercel). It is operated by Dazookrew,
+the name the Terms of Service use for "we", "us" and "our". `website/` is a self-contained static site — no
+build step, no framework — with the pages platforms review ask for:
 
 | Page | What it is for |
 | --- | --- |
